@@ -6,6 +6,8 @@ export const MAX_ASUNTO_LEN = 998;
 export const MAX_CUERPO_LEN = 20000;
 export const MAX_CABECERAS_LEN = 10000;
 export const MAX_EML_SIZE_BYTES = 25 * 1024 * 1024;
+export const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
+export const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 export const MAX_SEARCH_QUERY_LEN = 200;
 export const MAX_PAGINA = 10000;
 
@@ -22,6 +24,10 @@ export interface FormErrorsModoMuestra {
 }
 
 export interface FormErrorsModoEml {
+  archivo?: string;
+}
+
+export interface FormErrorsModoImagen {
   archivo?: string;
 }
 
@@ -130,6 +136,38 @@ export function validateModoEml(file: File | null): {
     errors.archivo = 'El archivo .eml está vacío.';
   } else if (file.size > MAX_EML_SIZE_BYTES) {
     errors.archivo = 'El archivo .eml supera el límite máximo de 25 MB.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function validateModoImagen(file: File | null): {
+  isValid: boolean;
+  errors: FormErrorsModoImagen;
+} {
+  const errors: FormErrorsModoImagen = {};
+
+  if (!file) {
+    errors.archivo = 'Seleccione o pegue una imagen del correo.';
+  } else {
+    const nameLower = file.name.toLowerCase();
+    const hasAllowedExt =
+      nameLower.endsWith('.png') ||
+      nameLower.endsWith('.jpg') ||
+      nameLower.endsWith('.jpeg') ||
+      nameLower.endsWith('.webp');
+    const hasAllowedType = (ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type);
+
+    if (!hasAllowedType && !hasAllowedExt) {
+      errors.archivo = 'Formato no soportado. Use PNG, JPG o WEBP.';
+    } else if (file.size <= 0) {
+      errors.archivo = 'La imagen seleccionada está vacía.';
+    } else if (file.size > MAX_IMAGE_SIZE_BYTES) {
+      errors.archivo = 'La imagen supera el límite máximo de 10 MB.';
+    }
   }
 
   return {

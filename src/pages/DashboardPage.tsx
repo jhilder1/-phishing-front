@@ -12,18 +12,13 @@ import {
   YAxis,
 } from 'recharts';
 import { DataTable } from '@/components/DataTable';
-import { ActivityIcon, MailIcon, RefreshIcon, ShieldIcon } from '@/components/Icons';
+import { GmailPollerCard } from '@/components/GmailPollerCard';
+import { ActivityIcon, ShieldIcon } from '@/components/Icons';
 import { KpiCard } from '@/components/KpiCard';
 import { EmptyState, ErrorState, LoadingState } from '@/components/StateView';
 import { VerdictBadge } from '@/components/VerdictBadge';
-import {
-  getGmailJobStatus,
-  getIntegrations,
-  getMetricsSummary,
-  listAnalyses,
-  triggerGmailJob,
-} from '@/lib/api';
-import { ApiError, getAnalizarErrorMessage } from '@/lib/errors';
+import { getGmailJobStatus, getIntegrations, getMetricsSummary, listAnalyses } from '@/lib/api';
+import { ApiError } from '@/lib/errors';
 import {
   formatDateTime,
   formatDayMonth,
@@ -57,16 +52,13 @@ export function DashboardPage() {
   const [recentAnalyses, setRecentAnalyses] = useState<AnalisisListItem[]>([]);
   const [integrations, setIntegrations] = useState<IntegracionesEstado | null>(null);
   const [gmailJob, setGmailJob] = useState<GmailJobEstado | null>(null);
-  const [gmailTriggerLoading, setGmailTriggerLoading] = useState(false);
-  const [gmailFeedback, setGmailFeedback] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async (selectedRango: RangoMetricas) => {
-    setLoading(true);
+  const loadData = useCallback(async (selectedRango: RangoMetricas, silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const [metricsData, analysesData, integrationsResult, gmailResult] = await Promise.all([
@@ -80,47 +72,31 @@ export function DashboardPage() {
       setIntegrations(integrationsResult);
       setGmailJob(gmailResult);
     } catch (err: unknown) {
-      if (
-        err instanceof ApiError &&
-        (err.status === 503 ||
-          err.status === 502 ||
-          err.status === 504 ||
-          err.codigo === 'BACKEND_NO_DISPONIBLE')
-      ) {
-        setError(
-          'El backend no responde. Verifique la conexión con el servidor o active el Modo demo.',
-        );
-      } else {
-        setError('No se pudo cargar el tablero.');
+      if (!silent) {
+        if (
+          err instanceof ApiError &&
+          (err.status === 503 ||
+            err.status === 502 ||
+            err.status === 504 ||
+            err.codigo === 'BACKEND_NO_DISPONIBLE')
+        ) {
+          setError(
+            'El backend no responde. Verifique la conexión con el servidor o active el Modo demo.',
+          );
+        } else {
+          setError('No se pudo cargar el tablero.');
+        }
       }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     loadData(rango);
   }, [loadData, rango]);
-
-  const handleTriggerGmail = async () => {
-    setGmailTriggerLoading(true);
-    setGmailFeedback(null);
-    try {
-      const updated = await triggerGmailJob();
-      setGmailJob(updated);
-      setGmailFeedback({
-        type: 'success',
-        message: 'Ciclo de revisión Gmail iniciado en segundo plano.',
-      });
-    } catch (err: unknown) {
-      setGmailFeedback({
-        type: 'error',
-        message: getAnalizarErrorMessage(err),
-      });
-    } finally {
-      setGmailTriggerLoading(false);
-    }
-  };
 
   const activeRangeSubtitle =
     RANGO_OPTIONS.find((opt) => opt.value === rango)?.subtitle ?? 'Últimos 30 días';
@@ -430,18 +406,8 @@ export function DashboardPage() {
           <div className="integrations-panel__header">
             <div className="integrations-panel__title-wrap">
               <ActivityIcon size={18} />
-              <h2>Estado de integraciones y buzón Gmail</h2>
+              <h2>Estado de integraciones</h2>
             </div>
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              onClick={handleTriggerGmail}
-              disabled={gmailTriggerLoading}
-              data-testid="trigger-gmail-btn"
-            >
-              <RefreshIcon size={14} className={gmailTriggerLoading ? 'icon-spin' : ''} />
-              <span>{gmailTriggerLoading ? 'Ejecutando…' : 'Ejecutar ciclo Gmail'}</span>
-            </button>
           </div>
 
           <div className="integrations-panel__grid">
@@ -461,30 +427,14 @@ export function DashboardPage() {
                 </div>
               );
             })}
-
-            {gmailJob && (
-              <div className="integration-pill integration-pill--neutral">
-                <MailIcon size={14} />
-                <span>
-                  Último ciclo:{' '}
-                  <strong>
-                    {gmailJob.ultimo_ciclo ? formatDateTime(gmailJob.ultimo_ciclo) : 'Sin ciclos'}
-                  </strong>{' '}
-                  · Pendientes: <strong>{gmailJob.pendientes}</strong> · Fallidos:{' '}
-                  <strong>{gmailJob.fallidos}</strong>
-                </span>
-              </div>
-            )}
           </div>
 
-          {gmailFeedback && (
-            <p
-              className={`integrations-feedback integrations-feedback--${gmailFeedback.type}`}
-              role="status"
-            >
-              {gmailFeedback.message}
-            </p>
-          )}
+          <GmailPollerCard
+            gmailIntegration={integrations?.gmail}
+            gmailJob={gmailJob}
+            onJobUpdated={setGmailJob}
+            onSyncComplete={() => void loadData(rango, true)}
+          />
         </section>
       )}
 

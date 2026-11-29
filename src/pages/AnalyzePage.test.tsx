@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/lib/api';
+import * as emailOcr from '@/lib/emailOcr';
 import { routerFuture } from '@/lib/router';
 import { AnalyzePage } from './AnalyzePage';
 
@@ -21,7 +22,7 @@ describe('P03 · Analizar correo (§4.2 + modo .eml y muestras dinámicas)', () 
     vi.restoreAllMocks();
   });
 
-  it('AC-ANAL-01: muestra las 3 pestañas y conserva lo digitado al cambiar entre ellas', async () => {
+  it('AC-ANAL-01: muestra las 4 pestañas y conserva lo digitado al cambiar entre ellas', async () => {
     renderAnalyzePage();
 
     expect(
@@ -29,7 +30,7 @@ describe('P03 · Analizar correo (§4.2 + modo .eml y muestras dinámicas)', () 
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Pegue el contenido del correo, suba un archivo .eml o elija un caso de ejemplo. El análisis tarda hasta 60 segundos.',
+        'Pegue el contenido del correo, suba un archivo .eml, cargue una captura de imagen o elija un caso de ejemplo. El análisis tarda hasta 60 segundos.',
       ),
     ).toBeInTheDocument();
 
@@ -42,10 +43,12 @@ describe('P03 · Analizar correo (§4.2 + modo .eml y muestras dinámicas)', () 
 
     const tabPegar = screen.getByRole('tab', { name: 'Pegar contenido' });
     const tabEml = screen.getByRole('tab', { name: 'Subir archivo .eml' });
+    const tabImagen = screen.getByRole('tab', { name: 'Imagen / Captura' });
     const tabMuestra = screen.getByRole('tab', { name: 'Caso de ejemplo' });
 
     expect(tabPegar).toBeInTheDocument();
     expect(tabEml).toBeInTheDocument();
+    expect(tabImagen).toBeInTheDocument();
     expect(tabMuestra).toBeInTheDocument();
 
     // Escribir en modo pegar
@@ -154,6 +157,46 @@ describe('P03 · Analizar correo (§4.2 + modo .eml y muestras dinámicas)', () 
     fireEvent.change(fileInput, { target: { files: [emlFile] } });
 
     expect(screen.getByTestId('eml-file-card')).toHaveTextContent('phish.eml');
+
+    const btnAnalizar = screen.getByTestId('p03-e5');
+    expect(btnAnalizar).not.toBeDisabled();
+    fireEvent.click(btnAnalizar);
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('detail-page')).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it('en Imagen / Captura sintetiza el texto OCR de una imagen y envía el análisis', async () => {
+    vi.spyOn(emailOcr, 'extractTextFromImage').mockResolvedValueOnce(
+      [
+        'De: premio@sorteo-falso.com',
+        'Asunto: Te ganaste un iPhone 16',
+        '',
+        'Envía tu tarjeta para reclamar el premio urgente.',
+      ].join('\n'),
+    );
+
+    renderAnalyzePage();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Imagen / Captura' }));
+
+    const imageInput = screen.getByTestId('image-file-input');
+    const imgFile = new File(['fake-png-bytes'], 'captura.png', { type: 'image/png' });
+    fireEvent.change(imageInput, { target: { files: [imgFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-synthesized-form')).toBeInTheDocument();
+    });
+
+    expect(screen.getByLabelText(/Remitente detectado/)).toHaveValue('premio@sorteo-falso.com');
+    expect(screen.getByLabelText(/Asunto detectado/)).toHaveValue('Te ganaste un iPhone 16');
+    expect(screen.getByLabelText(/Cuerpo extraído/)).toHaveValue(
+      'Envía tu tarjeta para reclamar el premio urgente.',
+    );
 
     const btnAnalizar = screen.getByTestId('p03-e5');
     expect(btnAnalizar).not.toBeDisabled();

@@ -1,0 +1,101 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as api from '@/lib/api';
+import { ApiError } from '@/lib/errors';
+import { GmailPollerCard } from './GmailPollerCard';
+
+describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('muestra estado "Sin credenciales en el servidor" cuando gmail está degradado', () => {
+    render(
+      <GmailPollerCard
+        gmailIntegration={{ estado: 'degradado' }}
+        gmailJob={{ ultimo_ciclo: null, pendientes: 0, fallidos: 0 }}
+        onJobUpdated={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Sin credenciales en el servidor')).toBeInTheDocument();
+    expect(screen.getByText('Sin ciclos')).toBeInTheDocument();
+  });
+
+  it('muestra estado "Conectado" y dispara lectura manual con "Leer bandeja ahora"', async () => {
+    const onJobUpdated = vi.fn();
+    const triggerSpy = vi.spyOn(api, 'triggerGmailJob').mockResolvedValueOnce({
+      estado: 'iniciado',
+      ultimo_ciclo: '2026-11-29T18:30:00+00:00',
+      pendientes: 1,
+      fallidos: 0,
+    });
+
+    render(
+      <GmailPollerCard
+        gmailIntegration={{ estado: 'ok' }}
+        gmailJob={{ ultimo_ciclo: null, pendientes: 0, fallidos: 0 }}
+        onJobUpdated={onJobUpdated}
+      />,
+    );
+
+    expect(screen.getByText('Conectado')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('trigger-gmail-btn'));
+
+    await waitFor(() => {
+      expect(triggerSpy).toHaveBeenCalledTimes(1);
+      expect(onJobUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({ estado: 'iniciado', pendientes: 1 }),
+      );
+      expect(screen.getByTestId('gmail-poller-feedback')).toHaveTextContent(
+        /Ciclo de lectura Gmail iniciado/i,
+      );
+    });
+  });
+
+  it('pausa la lectura automática y muestra aviso claro si el backend responde 503', async () => {
+    vi.spyOn(api, 'triggerGmailJob').mockRejectedValueOnce(
+      new ApiError(503, 'SERVICIO_NO_DISPONIBLE', 'gmail no disponible temporalmente.'),
+    );
+
+    render(
+      <GmailPollerCard
+        gmailIntegration={{ estado: 'degradado' }}
+        gmailJob={{ ultimo_ciclo: null, pendientes: 0, fallidos: 0 }}
+        onJobUpdated={vi.fn()}
+      />,
+    );
+
+    const autoToggle = screen.getByTestId('gmail-autopoller-toggle') as HTMLInputElement;
+    fireEvent.click(autoToggle);
+    expect(autoToggle.checked).toBe(true);
+
+    fireEvent.click(screen.getByTestId('trigger-gmail-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('gmail-poller-feedback')).toHaveTextContent(/503/);
+      expect(autoToggle.checked).toBe(false);
+    });
+  });
+
+  it('permite activar lectura automática y cambiar el intervalo de consulta', () => {
+    render(
+      <GmailPollerCard
+        gmailIntegration={{ estado: 'ok' }}
+        gmailJob={{ ultimo_ciclo: null, pendientes: 0, fallidos: 0 }}
+        onJobUpdated={vi.fn()}
+      />,
+    );
+
+    const toggle = screen.getByTestId('gmail-autopoller-toggle') as HTMLInputElement;
+    const select = screen.getByTestId('gmail-autopoller-interval') as HTMLSelectElement;
+
+    fireEvent.click(toggle);
+    fireEvent.change(select, { target: { value: '15' } });
+
+    expect(toggle.checked).toBe(true);
+    expect(select.value).toBe('15');
+    expect(screen.getByText(/Leyendo bandeja automáticamente cada 15 min/i)).toBeInTheDocument();
+  });
+});

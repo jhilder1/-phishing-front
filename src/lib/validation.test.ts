@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isEmailValid,
   validateModoEml,
+  validateModoImagen,
   validateModoMuestra,
   validateModoPegar,
 } from './validation';
@@ -93,5 +94,26 @@ describe('Validaciones del formulario (§4.2 P03 + contrato backend)', () => {
       type: 'message/rfc822',
     });
     expect(validateModoEml(validEml).isValid).toBe(true);
+  });
+
+  it('valida imágenes de captura (PNG/JPG/WEBP, no vacía y ≤ 10 MB)', () => {
+    expect(validateModoImagen(null).isValid).toBe(false);
+
+    const badType = new File(['abc'], 'documento.pdf', { type: 'application/pdf' });
+    expect(validateModoImagen(badType).errors.archivo).toBe(
+      'Formato no soportado. Use PNG, JPG o WEBP.',
+    );
+
+    const emptyImg = new File([], 'vacia.png', { type: 'image/png' });
+    expect(validateModoImagen(emptyImg).errors.archivo).toBe('La imagen seleccionada está vacía.');
+
+    const bigBytes = new Uint8Array(10 * 1024 * 1024 + 1);
+    const tooLargeImg = new File([bigBytes], 'grande.jpg', { type: 'image/jpeg' });
+    expect(validateModoImagen(tooLargeImg).errors.archivo).toBe(
+      'La imagen supera el límite máximo de 10 MB.',
+    );
+
+    const validImg = new File(['png-bytes'], 'captura.png', { type: 'image/png' });
+    expect(validateModoImagen(validImg).isValid).toBe(true);
   });
 });

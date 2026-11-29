@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -8,6 +9,7 @@ import {
 } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  ImageIcon,
   MailIcon,
   RefreshIcon,
   ShieldIcon,
@@ -17,6 +19,7 @@ import {
 } from '@/components/Icons';
 import { TabPanel, Tabs } from '@/components/Tabs';
 import { createAnalysis, getSamples } from '@/lib/api';
+import { extractTextFromImage, parseOcrEmailText, type OcrProgress } from '@/lib/emailOcr';
 import { getAnalizarErrorMessage } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
 import { routes } from '@/lib/routes';
@@ -26,22 +29,24 @@ import {
   MAX_CABECERAS_LEN,
   MAX_CUERPO_LEN,
   validateModoEml,
+  validateModoImagen,
   validateModoMuestra,
   validateModoPegar,
   type FormErrorsModoEml,
   type FormErrorsModoPegar,
 } from '@/lib/validation';
 
-type TabMode = 'pegar' | 'eml' | 'muestra';
+type TabMode = 'pegar' | 'eml' | 'imagen' | 'muestra';
 
 const TABS = [
   { id: 'pegar', label: 'Pegar contenido' },
   { id: 'eml', label: 'Subir archivo .eml' },
+  { id: 'imagen', label: 'Imagen / Captura' },
   { id: 'muestra', label: 'Caso de ejemplo' },
 ];
 
 /**
- * P03 · Analizar correo (§4.2 + modo archivo .eml y dry_run).
+ * P03 · Analizar correo (§4.2 + modo archivo .eml, Imagen OCR y dry_run).
  */
 export function AnalyzePage() {
   const navigate = useNavigate();
@@ -64,6 +69,22 @@ export function AnalyzePage() {
   const [emlTouched, setEmlTouched] = useState(false);
   const [isDraggingEml, setIsDraggingEml] = useState(false);
 
+  // Formulario Modo Imagen / Captura (OCR local)
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
+  const [isRunningOcr, setIsRunningOcr] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState<OcrProgress | null>(null);
+  const [ocrWarnings, setOcrWarnings] = useState<string[]>([]);
+  const [ocrCompleted, setOcrCompleted] = useState(false);
+  const [imgRemitente, setImgRemitente] = useState('');
+  const [imgDestinatario, setImgDestinatario] = useState('');
+  const [imgAsunto, setImgAsunto] = useState('');
+  const [imgCuerpo, setImgCuerpo] = useState('');
+  const [imgTouched, setImgTouched] = useState(false);
+  const [imgFieldErrors, setImgFieldErrors] = useState<FormErrorsModoPegar>({});
+
   // Formulario Modo Muestra
   const [samples, setSamples] = useState<MuestraCaso[]>([]);
   const [selectedSampleId, setSelectedSampleId] = useState<string>('');
@@ -80,13 +101,20 @@ export function AnalyzePage() {
 
   // Referencias para accesibilidad y cancelación
   const abortControllerRef = useRef<AbortController | null>(null);
+  const ocrAbortRef = useRef<AbortController | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
   const timerRef = useRef<number | null>(null);
   const remitenteInputRef = useRef<HTMLInputElement>(null);
   const destinatarioInputRef = useRef<HTMLInputElement>(null);
   const asuntoInputRef = useRef<HTMLInputElement>(null);
   const cuerpoTextareaRef = useRef<HTMLTextAreaElement>(null);
   const cabecerasTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const imgRemitenteInputRef = useRef<HTMLInputElement>(null);
+  const imgDestinatarioInputRef = useRef<HTMLInputElement>(null);
+  const imgAsuntoInputRef = useRef<HTMLInputElement>(null);
+  const imgCuerpoTextareaRef = useRef<HTMLTextAreaElement>(null);
   const emlInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   // Cargar casos de ejemplo
   useEffect(() => {
@@ -114,16 +142,33 @@ export function AnalyzePage() {
     };
   }, []);
 
+  // Limpiar objectURL y OCR al desmontar
+  useEffect(() => {
+    return () => {
+      ocrAbortRef.current?.abort();
+      if (previewUrlRef.current && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
+
   const safeSamples = Array.isArray(samples) ? samples : [];
   const availableSampleIds = safeSamples.length > 0 ? safeSamples.map((s) => s.id) : undefined;
 
-  // Validación en vivo de Modo Pegar y EML
+  // Validación en vivo de Modo Pegar, EML e Imagen
   const validationResult = validateModoPegar({
     remitente,
     destinatario,
     asunto,
     cuerpo,
     cabeceras,
+  });
+
+  const imgValidationResult = validateModoPegar({
+    remitente: imgRemitente,
+    destinatario: imgDestinatario,
+    asunto: imgAsunto,
+    cuerpo: imgCuerpo,
   });
 
   const emlValidationResult = validateModoEml(emlFile);
@@ -133,11 +178,18 @@ export function AnalyzePage() {
       ? validationResult.isValid
       : activeTab === 'eml'
         ? emlValidationResult.isValid
-        : validateModoMuestra(selectedSampleId, availableSampleIds).isValid;
+        : activeTab === 'imagen'
+          ? !isRunningOcr && ocrCompleted && imgValidationResult.isValid
+          : validateModoMuestra(selectedSampleId, availableSampleIds).isValid;
 
   const handleBlurField = () => {
     setPegarTouched(true);
     setPegarErrors(validationResult.errors);
+  };
+
+  const handleImgBlurField = () => {
+    setImgTouched(true);
+    setImgFieldErrors(imgValidationResult.errors);
   };
 
   const handleTabChange = (tabId: string) => {
@@ -163,6 +215,162 @@ export function AnalyzePage() {
     if (isSubmitting) return;
     const file = e.dataTransfer.files?.[0] ?? null;
     handleSelectEmlFile(file);
+  };
+
+  const clearImageSelection = useCallback(() => {
+    ocrAbortRef.current?.abort();
+    ocrAbortRef.current = null;
+    if (previewUrlRef.current && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setImageFile(null);
+    setImagePreviewUrl(null);
+    setImageError(null);
+    setIsRunningOcr(false);
+    setOcrProgress(null);
+    setOcrWarnings([]);
+    setOcrCompleted(false);
+    setImgRemitente('');
+    setImgDestinatario('');
+    setImgAsunto('');
+    setImgCuerpo('');
+    setImgTouched(false);
+    setImgFieldErrors({});
+    if (imageInputRef.current) {
+      imageInputRef.current.value = '';
+    }
+  }, []);
+
+  const runOcrOnFile = useCallback(async (file: File) => {
+    ocrAbortRef.current?.abort();
+    const controller = new AbortController();
+    ocrAbortRef.current = controller;
+
+    setIsRunningOcr(true);
+    setImageError(null);
+    setOcrWarnings([]);
+    setOcrCompleted(false);
+    setOcrProgress({ status: 'Iniciando lectura OCR…', progress: 5 });
+
+    try {
+      const rawText = await extractTextFromImage(file, setOcrProgress, controller.signal);
+      if (controller.signal.aborted) return;
+
+      const parsed = parseOcrEmailText(rawText);
+      setImgRemitente(parsed.remitente);
+      setImgDestinatario(parsed.destinatario);
+      setImgAsunto(parsed.asunto);
+      setImgCuerpo(parsed.cuerpo);
+      setOcrWarnings(parsed.advertencias);
+      setOcrCompleted(true);
+      setImgTouched(false);
+      setImgFieldErrors({});
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      setImageError(
+        'No se pudo leer el texto de la imagen. Verifique que sea clara o copie el correo en la pestaña Pegar contenido.',
+      );
+      setOcrCompleted(false);
+    } finally {
+      if (ocrAbortRef.current === controller) {
+        ocrAbortRef.current = null;
+      }
+      setIsRunningOcr(false);
+    }
+  }, []);
+
+  const handleSelectImageFile = useCallback(
+    (file: File | null) => {
+      setApiError(null);
+      if (!file) {
+        clearImageSelection();
+        return;
+      }
+
+      const check = validateModoImagen(file);
+      if (!check.isValid) {
+        ocrAbortRef.current?.abort();
+        if (previewUrlRef.current && typeof URL.revokeObjectURL === 'function') {
+          URL.revokeObjectURL(previewUrlRef.current);
+          previewUrlRef.current = null;
+        }
+        setImageFile(null);
+        setImagePreviewUrl(null);
+        setOcrCompleted(false);
+        setImageError(check.errors.archivo ?? 'Imagen no válida.');
+        return;
+      }
+
+      if (previewUrlRef.current && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+
+      let nextPreview: string | null = null;
+      if (typeof URL.createObjectURL === 'function') {
+        nextPreview = URL.createObjectURL(file);
+        previewUrlRef.current = nextPreview;
+      }
+
+      setImageFile(file);
+      setImagePreviewUrl(nextPreview);
+      setImageError(null);
+      void runOcrOnFile(file);
+    },
+    [clearImageSelection, runOcrOnFile],
+  );
+
+  const handleImageInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    handleSelectImageFile(file);
+  };
+
+  const handleImageDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingImage(false);
+    if (isSubmitting) return;
+    const file = e.dataTransfer.files?.[0] ?? null;
+    handleSelectImageFile(file);
+  };
+
+  // Soporte de pegar captura con Ctrl+V cuando la pestaña Imagen / Captura está activa
+  useEffect(() => {
+    if (activeTab !== 'imagen' || isSubmitting) return;
+
+    const handlePaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const pastedFile = item.getAsFile();
+          if (pastedFile) {
+            e.preventDefault();
+            handleSelectImageFile(pastedFile);
+            break;
+          }
+        }
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => {
+      window.removeEventListener('paste', handlePaste);
+    };
+  }, [activeTab, isSubmitting, handleSelectImageFile]);
+
+  const handleCopyOcrToPegar = () => {
+    setRemitente(imgRemitente);
+    setDestinatario(imgDestinatario);
+    setAsunto(imgAsunto);
+    setCuerpo(imgCuerpo);
+    setPegarTouched(false);
+    setPegarErrors({});
+    setActiveTab('pegar');
+    setApiError(null);
   };
 
   const handleCancel = () => {
@@ -195,6 +403,23 @@ export function AnalyzePage() {
         setEmlTouched(true);
         return;
       }
+    } else if (activeTab === 'imagen') {
+      const imgCheck = validateModoPegar({
+        remitente: imgRemitente,
+        destinatario: imgDestinatario,
+        asunto: imgAsunto,
+        cuerpo: imgCuerpo,
+      });
+      if (!imgCheck.isValid) {
+        setImgFieldErrors(imgCheck.errors);
+        setImgTouched(true);
+        if (imgCheck.firstErrorField === 'remitente') imgRemitenteInputRef.current?.focus();
+        else if (imgCheck.firstErrorField === 'destinatario')
+          imgDestinatarioInputRef.current?.focus();
+        else if (imgCheck.firstErrorField === 'asunto') imgAsuntoInputRef.current?.focus();
+        else if (imgCheck.firstErrorField === 'cuerpo') imgCuerpoTextareaRef.current?.focus();
+        return;
+      }
     }
 
     const controller = new AbortController();
@@ -221,6 +446,18 @@ export function AnalyzePage() {
             asunto: asunto.trim(),
             cuerpo: cuerpo.trim(),
             cabeceras: cabeceras.trim() || undefined,
+            dry_run: dryRun,
+          },
+          controller.signal,
+        );
+      } else if (activeTab === 'imagen') {
+        result = await createAnalysis(
+          {
+            modo: 'pegar',
+            remitente: imgRemitente.trim(),
+            destinatario: imgDestinatario.trim() || undefined,
+            asunto: imgAsunto.trim(),
+            cuerpo: imgCuerpo.trim(),
             dry_run: dryRun,
           },
           controller.signal,
@@ -284,8 +521,8 @@ export function AnalyzePage() {
         <h1>Analizar un correo</h1>
         {/* P03-E2 */}
         <p className="page-subtitle">
-          Pegue el contenido del correo, suba un archivo .eml o elija un caso de ejemplo. El
-          análisis tarda hasta 60 segundos.
+          Pegue el contenido del correo, suba un archivo .eml, cargue una captura de imagen o elija
+          un caso de ejemplo. El análisis tarda hasta 60 segundos.
         </p>
       </header>
 
@@ -499,7 +736,239 @@ export function AnalyzePage() {
           )}
         </TabPanel>
 
-        {/* Modo C: Caso de ejemplo */}
+        {/* Modo C: Subir o pegar captura de imagen con OCR local */}
+        <TabPanel id="imagen" activeId={activeTab}>
+          <div
+            className={`eml-dropzone ${isDraggingImage ? 'eml-dropzone--active' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingImage(true);
+            }}
+            onDragLeave={() => setIsDraggingImage(false)}
+            onDrop={handleImageDrop}
+            data-testid="image-dropzone"
+          >
+            <ImageIcon size={28} className="eml-dropzone__icon" />
+            <p className="eml-dropzone__title">
+              Arrastre una captura del correo, selecciónela o péguela con <code>Ctrl+V</code>
+            </p>
+            <p className="eml-dropzone__hint">
+              OCR local en su navegador (la imagen no sale de su equipo) · PNG, JPG o WEBP (máx. 10
+              MB)
+            </p>
+            <label htmlFor="image-file-input" className="btn btn--secondary btn--sm">
+              Seleccionar imagen
+            </label>
+            <input
+              ref={imageInputRef}
+              id="image-file-input"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              disabled={isSubmitting || isRunningOcr}
+              onChange={handleImageInputChange}
+              className="sr-only-input"
+              data-testid="image-file-input"
+            />
+          </div>
+
+          {imageError && (
+            <p className="form-error" role="alert" data-testid="image-error">
+              {imageError}
+            </p>
+          )}
+
+          {imageFile && (
+            <div className="image-preview-card" data-testid="image-preview-card">
+              <div className="image-preview-card__left">
+                {imagePreviewUrl && (
+                  <img
+                    src={imagePreviewUrl}
+                    alt={`Vista previa de ${imageFile.name}`}
+                    className="image-preview-thumb"
+                  />
+                )}
+                <div className="image-preview-meta">
+                  <strong>{imageFile.name}</strong>
+                  <span className="eml-file-card__size">{formatBytes(imageFile.size)}</span>
+                </div>
+              </div>
+              <div className="image-preview-card__actions">
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  disabled={isSubmitting || isRunningOcr}
+                  onClick={() => void runOcrOnFile(imageFile)}
+                >
+                  <RefreshIcon size={14} />
+                  <span>Reprocesar OCR</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  disabled={isSubmitting}
+                  onClick={clearImageSelection}
+                >
+                  Quitar
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isRunningOcr && (
+            <div className="ocr-progress-box" role="status" data-testid="ocr-progress">
+              <div className="ocr-progress-box__top">
+                <SpinnerIcon size={16} className="icon-spin" />
+                <span>{ocrProgress?.status ?? 'Extrayendo texto de la captura…'}</span>
+                <strong>{ocrProgress?.progress ?? 0}%</strong>
+              </div>
+              <div className="ocr-progress-bar" aria-hidden="true">
+                <div
+                  className="ocr-progress-bar__fill"
+                  style={{ width: `${ocrProgress?.progress ?? 10}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {ocrCompleted && (
+            <div className="ocr-synthesized-card" data-testid="ocr-synthesized-form">
+              <div className="ocr-synthesized-header">
+                <div>
+                  <h3>Texto sintetizado desde la captura</h3>
+                  <p className="ocr-synthesized-hint">
+                    Verifique o complete los campos extraídos antes de enviar al motor de detección.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={handleCopyOcrToPegar}
+                  disabled={isSubmitting}
+                  data-testid="copy-ocr-to-pegar-btn"
+                >
+                  Pasar a Pegar contenido
+                </button>
+              </div>
+
+              {ocrWarnings.length > 0 && (
+                <div className="ocr-warnings-box" role="note" data-testid="ocr-warnings">
+                  <WarningIcon size={16} />
+                  <ul>
+                    {ocrWarnings.map((warn) => (
+                      <li key={warn}>{warn}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="form-row-2col">
+                <div className="form-group">
+                  <label htmlFor="img-remitente-input" className="form-label">
+                    Remitente detectado <span aria-hidden="true">*</span>
+                  </label>
+                  <input
+                    ref={imgRemitenteInputRef}
+                    id="img-remitente-input"
+                    type="email"
+                    maxLength={254}
+                    value={imgRemitente}
+                    disabled={isSubmitting}
+                    onChange={(e) => setImgRemitente(e.target.value)}
+                    onBlur={handleImgBlurField}
+                    placeholder="nombre@dominio.com"
+                    className={`form-input ${imgTouched && imgFieldErrors.remitente ? 'form-input--error' : ''}`}
+                    aria-invalid={!!imgFieldErrors.remitente}
+                    required
+                  />
+                  {imgTouched && imgFieldErrors.remitente && (
+                    <p className="form-error" role="alert">
+                      {imgFieldErrors.remitente}
+                    </p>
+                  )}
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="img-destinatario-input" className="form-label">
+                    Destinatario (opcional)
+                  </label>
+                  <input
+                    ref={imgDestinatarioInputRef}
+                    id="img-destinatario-input"
+                    type="email"
+                    maxLength={254}
+                    value={imgDestinatario}
+                    disabled={isSubmitting}
+                    onChange={(e) => setImgDestinatario(e.target.value)}
+                    onBlur={handleImgBlurField}
+                    placeholder="usuario@empresa.com"
+                    className={`form-input ${imgTouched && imgFieldErrors.destinatario ? 'form-input--error' : ''}`}
+                    aria-invalid={!!imgFieldErrors.destinatario}
+                  />
+                  {imgTouched && imgFieldErrors.destinatario && (
+                    <p className="form-error" role="alert">
+                      {imgFieldErrors.destinatario}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="img-asunto-input" className="form-label">
+                  Asunto detectado <span aria-hidden="true">*</span>
+                </label>
+                <input
+                  ref={imgAsuntoInputRef}
+                  id="img-asunto-input"
+                  type="text"
+                  maxLength={MAX_ASUNTO_LEN}
+                  value={imgAsunto}
+                  disabled={isSubmitting}
+                  onChange={(e) => setImgAsunto(e.target.value)}
+                  onBlur={handleImgBlurField}
+                  placeholder="Asunto del correo"
+                  className={`form-input ${imgTouched && imgFieldErrors.asunto ? 'form-input--error' : ''}`}
+                  aria-invalid={!!imgFieldErrors.asunto}
+                  required
+                />
+                {imgTouched && imgFieldErrors.asunto && (
+                  <p className="form-error" role="alert">
+                    {imgFieldErrors.asunto}
+                  </p>
+                )}
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="img-cuerpo-input" className="form-label">
+                  Cuerpo extraído <span aria-hidden="true">*</span>
+                </label>
+                <textarea
+                  ref={imgCuerpoTextareaRef}
+                  id="img-cuerpo-input"
+                  rows={7}
+                  maxLength={MAX_CUERPO_LEN}
+                  value={imgCuerpo}
+                  disabled={isSubmitting}
+                  onChange={(e) => setImgCuerpo(e.target.value)}
+                  onBlur={handleImgBlurField}
+                  placeholder="Texto extraído de la imagen..."
+                  className={`form-textarea ${imgTouched && imgFieldErrors.cuerpo ? 'form-textarea--error' : ''}`}
+                  aria-invalid={!!imgFieldErrors.cuerpo}
+                  required
+                />
+                <div className="form-helper">
+                  <span>{imgCuerpo.length} / 20 000</span>
+                </div>
+                {imgTouched && imgFieldErrors.cuerpo && (
+                  <p className="form-error" role="alert">
+                    {imgFieldErrors.cuerpo}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </TabPanel>
+
+        {/* Modo D: Caso de ejemplo */}
         <TabPanel id="muestra" activeId={activeTab}>
           {samplesError && (
             <div

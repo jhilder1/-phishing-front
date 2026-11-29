@@ -256,9 +256,16 @@ export function HistoryPage() {
       key: 'asunto',
       header: 'Asunto',
       render: (item: AnalisisListItem) => (
-        <Link to={routes.detail(item.id)} className="analysis-link">
-          {truncateText(item.correo.asunto || '(Sin asunto)', 60)}
-        </Link>
+        <div className="analysis-subject-cell">
+          <Link to={routes.detail(item.id)} className="analysis-link">
+            {truncateText(item.correo.asunto || '(Sin asunto)', 60)}
+          </Link>
+          {item.origen === 'gmail' && (
+            <span className="origin-badge origin-badge--gmail" title="Importado desde Gmail">
+              Gmail
+            </span>
+          )}
+        </div>
       ),
     },
     {
