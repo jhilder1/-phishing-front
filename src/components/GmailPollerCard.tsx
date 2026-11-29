@@ -210,8 +210,7 @@ export function GmailPollerCard({
   };
 
   const isGmailOk = gmailIntegration?.estado === 'ok';
-  const hasInboxConfigured = Boolean(gmailIntegration?.correo?.trim() || config.gmailInboxEmail);
-  const showForwardBox = isGmailOk || hasInboxConfigured;
+  const showForwardBox = isGmailOk;
   const trimmedInbox = inboxEmail.trim();
   const isInboxEmailValid = isEmailValid(trimmedInbox);
   const activeIntervalLabel =
@@ -264,9 +263,9 @@ export function GmailPollerCard({
               id="gmail-inbox-input"
               type="email"
               value={inboxEmail}
-              onChange={(e) => setInboxEmail(e.target.value)}
-              placeholder="tu-cuenta-monitoreada@gmail.com"
-              className="form-input gmail-inbox-input"
+              readOnly
+              aria-readonly="true"
+              className="form-input gmail-inbox-input gmail-inbox-input--readonly"
               data-testid="gmail-inbox-input"
             />
             <button

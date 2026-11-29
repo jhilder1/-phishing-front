@@ -109,11 +109,11 @@ describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
       screen.getByText(/Revisando la bandeja automáticamente cada 30 seg/i),
     ).toBeInTheDocument();
 
-    const copyBtn = screen.getByTestId('copy-gmail-inbox-btn');
-    expect(copyBtn).toBeDisabled();
+    const inboxInput = screen.getByTestId('gmail-inbox-input') as HTMLInputElement;
+    expect(inboxInput).toHaveValue('liceth.usma36173@ucaldas.edu.co');
+    expect(inboxInput).toHaveAttribute('readonly');
 
-    const inboxInput = screen.getByTestId('gmail-inbox-input');
-    fireEvent.change(inboxInput, { target: { value: 'buzon@empresa.com' } });
+    const copyBtn = screen.getByTestId('copy-gmail-inbox-btn');
     expect(copyBtn).not.toBeDisabled();
   });
 

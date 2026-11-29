@@ -25,8 +25,10 @@ export const config = {
   apiBaseUrl: normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL),
   /** Clave opcional para cabecera X-API-Key si el backend la exige. */
   apiKey: (import.meta.env.VITE_API_KEY ?? '').trim(),
-  /** Correo opcional del buzón Gmail monitoreado para mostrar y reenviar pruebas. */
-  gmailInboxEmail: (import.meta.env.VITE_GMAIL_INBOX_EMAIL ?? '').trim(),
+  /** Correo del buzón Gmail monitoreado para mostrar y reenviar correos sospechosos. */
+  gmailInboxEmail: (
+    import.meta.env.VITE_GMAIL_INBOX_EMAIL ?? 'liceth.usma36173@ucaldas.edu.co'
+  ).trim(),
   /** Usa la API simulada del navegador (evaluado dinámicamente). */
   get useMockApi(): boolean {
     return isMockApiEnabled();

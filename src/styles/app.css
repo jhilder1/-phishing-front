@@ -3479,11 +3479,18 @@ select {
 }
 
 .gmail-inbox-input {
-  width: 240px;
+  width: 260px;
   min-height: 34px;
   padding: 4px 10px;
   font-size: var(--fs-xs);
   font-family: var(--font-mono);
+}
+
+.gmail-inbox-input--readonly {
+  background-color: #f8fafc;
+  color: var(--color-primary);
+  font-weight: 600;
+  cursor: default;
 }
 
 .ocr-synthesized-title-row {
