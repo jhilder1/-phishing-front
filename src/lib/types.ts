@@ -255,6 +255,8 @@ export interface GmailJobEstado {
   ultimo_ciclo: string | null;
   pendientes: number;
   fallidos: number;
+  procesados?: number;
+  en_curso?: boolean;
   estado?: string;
 }
 

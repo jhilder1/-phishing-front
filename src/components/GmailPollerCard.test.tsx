@@ -9,7 +9,7 @@ describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
     vi.restoreAllMocks();
   });
 
-  it('muestra estado "Sin credenciales en el servidor" y oculta el buzón falso cuando gmail está degradado', () => {
+  it('muestra estado "No conectado" y oculta el buzón falso y guías técnicas cuando gmail está degradado', () => {
     render(
       <GmailPollerCard
         gmailIntegration={{ estado: 'degradado' }}
@@ -18,41 +18,45 @@ describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
       />,
     );
 
-    expect(screen.getByText('Sin credenciales en el servidor')).toBeInTheDocument();
-    expect(screen.getByText('Sin ciclos')).toBeInTheDocument();
+    expect(screen.getByText('No conectado')).toBeInTheDocument();
+    expect(screen.getByText('Sin revisiones')).toBeInTheDocument();
     expect(screen.getByTestId('gmail-forward-unlinked')).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('buzon.phishguard@gmail.com')).not.toBeInTheDocument();
     expect(screen.queryByTestId('copy-gmail-inbox-btn')).not.toBeInTheDocument();
+    expect(screen.queryByText(/token\.json/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/POST \/api\/jobs/i)).not.toBeInTheDocument();
   });
 
-  it('muestra estado "Conectado" y dispara lectura manual con "Leer bandeja ahora"', async () => {
+  it('muestra estado "Conectado", conteo de procesados y dispara lectura manual con "Leer bandeja ahora"', async () => {
     const onJobUpdated = vi.fn();
     const triggerSpy = vi.spyOn(api, 'triggerGmailJob').mockResolvedValueOnce({
       estado: 'iniciado',
       ultimo_ciclo: '2026-11-29T18:30:00+00:00',
       pendientes: 1,
       fallidos: 0,
+      procesados: 2,
     });
 
     render(
       <GmailPollerCard
         gmailIntegration={{ estado: 'ok' }}
-        gmailJob={{ ultimo_ciclo: null, pendientes: 0, fallidos: 0 }}
+        gmailJob={{ ultimo_ciclo: null, pendientes: 0, fallidos: 0, procesados: 2 }}
         onJobUpdated={onJobUpdated}
       />,
     );
 
     expect(screen.getByText('Conectado')).toBeInTheDocument();
+    expect(screen.getByText(/Analizados último ciclo:/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('trigger-gmail-btn'));
 
     await waitFor(() => {
       expect(triggerSpy).toHaveBeenCalledTimes(1);
       expect(onJobUpdated).toHaveBeenCalledWith(
-        expect.objectContaining({ estado: 'iniciado', pendientes: 1 }),
+        expect.objectContaining({ estado: 'iniciado', pendientes: 1, procesados: 2 }),
       );
       expect(screen.getByTestId('gmail-poller-feedback')).toHaveTextContent(
-        /Ciclo de lectura Gmail iniciado/i,
+        /Revisando bandeja de correo/i,
       );
     });
   });
@@ -77,7 +81,9 @@ describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
     fireEvent.click(screen.getByTestId('trigger-gmail-btn'));
 
     await waitFor(() => {
-      expect(screen.getByTestId('gmail-poller-feedback')).toHaveTextContent(/503/);
+      expect(screen.getByTestId('gmail-poller-feedback')).toHaveTextContent(
+        /La cuenta de Gmail no está conectada/i,
+      );
       expect(autoToggle.checked).toBe(false);
     });
   });
@@ -99,7 +105,9 @@ describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
 
     expect(toggle.checked).toBe(true);
     expect(select.value).toBe('30');
-    expect(screen.getByText(/Leyendo bandeja automáticamente cada 30 seg/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Revisando la bandeja automáticamente cada 30 seg/i),
+    ).toBeInTheDocument();
 
     const copyBtn = screen.getByTestId('copy-gmail-inbox-btn');
     expect(copyBtn).toBeDisabled();

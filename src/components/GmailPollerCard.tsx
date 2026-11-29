@@ -45,6 +45,7 @@ export function GmailPollerCard({
   } | null>(null);
 
   const refreshTimerRef = useRef<number | null>(null);
+  const secondRefreshTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -52,11 +53,45 @@ export function GmailPollerCard({
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
       }
+      if (secondRefreshTimerRef.current !== null) {
+        window.clearTimeout(secondRefreshTimerRef.current);
+      }
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
     };
   }, []);
+
+  const syncAfterCycle = useCallback(
+    (isFinalCheck: boolean) => {
+      void getGmailJobStatus()
+        .then((latest) => {
+          onJobUpdated(latest);
+          onSyncComplete?.();
+          if (isFinalCheck || latest.en_curso === false) {
+            if (typeof latest.procesados === 'number') {
+              setFeedback({
+                type: 'success',
+                message:
+                  latest.procesados > 0
+                    ? `Revisión completada: ${latest.procesados} correo(s) nuevo(s) analizado(s). Revisa "Análisis recientes" abajo.`
+                    : 'Revisión completada: no se encontraron correos nuevos sin leer.',
+              });
+            } else {
+              setFeedback({
+                type: 'success',
+                message:
+                  'Revisión completada. Si había correos nuevos, ya aparecen en Análisis recientes.',
+              });
+            }
+          }
+        })
+        .catch(() => {
+          onSyncComplete?.();
+        });
+    },
+    [onJobUpdated, onSyncComplete],
+  );
 
   const runCycle = useCallback(
     async (isAuto = false) => {
@@ -68,30 +103,29 @@ export function GmailPollerCard({
         setFeedback({
           type: 'success',
           message: isAuto
-            ? 'Lectura automática de Gmail ejecutada en segundo plano.'
-            : 'Ciclo de lectura Gmail iniciado en segundo plano.',
+            ? 'Revisando bandeja de correo automáticamente…'
+            : 'Revisando bandeja de correo… Los nuevos análisis aparecerán abajo en unos segundos.',
         });
 
         if (refreshTimerRef.current !== null) {
           window.clearTimeout(refreshTimerRef.current);
         }
+        if (secondRefreshTimerRef.current !== null) {
+          window.clearTimeout(secondRefreshTimerRef.current);
+        }
         refreshTimerRef.current = window.setTimeout(() => {
-          void getGmailJobStatus()
-            .then((latest) => {
-              onJobUpdated(latest);
-              onSyncComplete?.();
-            })
-            .catch(() => {
-              onSyncComplete?.();
-            });
-        }, 3000);
+          syncAfterCycle(false);
+        }, 4000);
+        secondRefreshTimerRef.current = window.setTimeout(() => {
+          syncAfterCycle(true);
+        }, 12000);
       } catch (err: unknown) {
         if (err instanceof ApiError && err.status === 503) {
           setAutoEnabled(false);
           setFeedback({
             type: 'error',
             message:
-              'Gmail no tiene credenciales configuradas en el servidor Render (503). La lectura automática se pausó hasta que se enlace la cuenta.',
+              'La cuenta de Gmail no está conectada en este momento. La lectura automática se pausó.',
           });
         } else {
           setFeedback({
@@ -103,7 +137,7 @@ export function GmailPollerCard({
         setIsTriggering(false);
       }
     },
-    [onJobUpdated, onSyncComplete],
+    [onJobUpdated, syncAfterCycle],
   );
 
   useEffect(() => {
@@ -193,7 +227,7 @@ export function GmailPollerCard({
             <p className="gmail-poller-card__subtitle">
               Estado de conexión:{' '}
               <strong className={isGmailOk ? 'text-status-ok' : 'text-status-degraded'}>
-                {isGmailOk ? 'Conectado' : 'Sin credenciales en el servidor'}
+                {isGmailOk ? 'Conectado' : 'No conectado'}
               </strong>
             </p>
           </div>
@@ -255,9 +289,8 @@ export function GmailPollerCard({
           <div className="gmail-forward-box__text">
             <strong>Reenvío automático sin buzón enlazado</strong>
             <span>
-              Aún no hay una cuenta Gmail vinculada en el servidor. Cuando se carguen las
-              credenciales OAuth o se configure el buzón, aquí aparecerá el correo para reenviar
-              mensajes sospechosos.
+              La cuenta de Gmail aún no está conectada. Cuando esté activa, aquí podrá revisar y
+              analizar los correos recibidos automáticamente.
             </span>
           </div>
         </div>
@@ -266,11 +299,16 @@ export function GmailPollerCard({
       {gmailJob && (
         <div className="gmail-poller-stats">
           <span>
-            Último ciclo:{' '}
+            Última revisión:{' '}
             <strong>
-              {gmailJob.ultimo_ciclo ? formatDateTime(gmailJob.ultimo_ciclo) : 'Sin ciclos'}
+              {gmailJob.ultimo_ciclo ? formatDateTime(gmailJob.ultimo_ciclo) : 'Sin revisiones'}
             </strong>
           </span>
+          {typeof gmailJob.procesados === 'number' && (
+            <span>
+              Analizados último ciclo: <strong>{gmailJob.procesados}</strong>
+            </span>
+          )}
           <span>
             Pendientes: <strong>{gmailJob.pendientes}</strong>
           </span>
@@ -312,8 +350,8 @@ export function GmailPollerCard({
 
         <span className="gmail-poller-note">
           {autoEnabled
-            ? `Leyendo bandeja automáticamente cada ${activeIntervalLabel} mientras esta pestaña esté abierta.`
-            : 'Para lectura continua 24/7 sin pestaña abierta, configure un Cron Job hacia POST /api/jobs/gmail/run.'}
+            ? `Revisando la bandeja automáticamente cada ${activeIntervalLabel} mientras esta pestaña esté abierta.`
+            : 'Active esta opción para revisar la bandeja automáticamente mientras usa la aplicación.'}
         </span>
       </div>
 
@@ -326,26 +364,6 @@ export function GmailPollerCard({
           {feedback.message}
         </p>
       )}
-
-      <details className="gmail-setup-guide">
-        <summary>¿Cómo enlazar la cuenta de Gmail y activar el poller?</summary>
-        <ol>
-          <li>
-            En el backend desplegado en Render, cargue las credenciales OAuth de Gmail (
-            <code>token.json</code> con scopes <code>gmail.readonly</code> y{' '}
-            <code>gmail.modify</code>) o las variables de entorno correspondientes.
-          </li>
-          <li>
-            Verifique <code>ACCIONES_DRY_RUN=true</code> si desea solo analizar y registrar en el
-            tablero sin mover ni etiquetar correos reales.
-          </li>
-          <li>
-            Cuando <code>GET /api/integraciones</code> marque <strong>Gmail: Activo</strong>, use{' '}
-            <em>Leer bandeja ahora</em> o active la lectura automática aquí (o programe un Cron Job
-            en Render llamando a <code>POST /api/jobs/gmail/run</code>).
-          </li>
-        </ol>
-      </details>
     </div>
   );
 }
