@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ClockIcon, MailIcon, RefreshIcon } from '@/components/Icons';
+import { CheckIcon, ClockIcon, MailIcon, RefreshIcon } from '@/components/Icons';
 import { getGmailJobStatus, triggerGmailJob } from '@/lib/api';
+import { config } from '@/lib/config';
 import { ApiError, getAnalizarErrorMessage } from '@/lib/errors';
 import { formatDateTime } from '@/lib/format';
 import type { EstadoIntegracion, GmailJobEstado } from '@/lib/types';
+import { isEmailValid } from '@/lib/validation';
 
-type IntervalMinutes = 1 | 5 | 15;
+type IntervalSeconds = 30 | 60 | 300 | 900;
+
+const INTERVAL_OPTIONS: { value: IntervalSeconds; label: string; shortLabel: string }[] = [
+  { value: 30, label: 'Cada 30 seg', shortLabel: '30 seg' },
+  { value: 60, label: 'Cada 1 min', shortLabel: '1 min' },
+  { value: 300, label: 'Cada 5 min', shortLabel: '5 min' },
+  { value: 900, label: 'Cada 15 min', shortLabel: '15 min' },
+];
 
 interface GmailPollerCardProps {
   gmailIntegration?: EstadoIntegracion;
@@ -15,8 +24,8 @@ interface GmailPollerCardProps {
 }
 
 /**
- * Panel para consultar, disparar y programar el poller de Gmail del backend.
- * Mantiene la preferencia en memoria de sesión (sin almacenamiento persistente en navegador).
+ * Panel para consultar, disparar y programar el poller de Gmail del backend,
+ * con acceso rápido para copiar la dirección del buzón monitoreado.
  */
 export function GmailPollerCard({
   gmailIntegration,
@@ -25,7 +34,9 @@ export function GmailPollerCard({
   onSyncComplete,
 }: GmailPollerCardProps) {
   const [autoEnabled, setAutoEnabled] = useState<boolean>(false);
-  const [intervalMinutes, setIntervalMinutes] = useState<IntervalMinutes>(5);
+  const [intervalSeconds, setIntervalSeconds] = useState<IntervalSeconds>(60);
+  const [inboxEmail, setInboxEmail] = useState<string>(config.gmailInboxEmail);
+  const [copiedInbox, setCopiedInbox] = useState(false);
   const [isTriggering, setIsTriggering] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
@@ -33,11 +44,15 @@ export function GmailPollerCard({
   } | null>(null);
 
   const refreshTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
+      }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
       }
     };
   }, []);
@@ -94,14 +109,37 @@ export function GmailPollerCard({
     if (!autoEnabled) return;
     const intervalId = window.setInterval(() => {
       void runCycle(true);
-    }, intervalMinutes * 60_000);
+    }, intervalSeconds * 1000);
 
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [autoEnabled, intervalMinutes, runCycle]);
+  }, [autoEnabled, intervalSeconds, runCycle]);
+
+  const handleCopyInbox = async () => {
+    const trimmed = inboxEmail.trim();
+    if (!trimmed) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(trimmed);
+      }
+      setCopiedInbox(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedInbox(false);
+      }, 2000);
+    } catch {
+      // Ignorar si el navegador bloquea portapapeles
+    }
+  };
 
   const isGmailOk = gmailIntegration?.estado === 'ok';
+  const trimmedInbox = inboxEmail.trim();
+  const isInboxEmailValid = isEmailValid(trimmedInbox);
+  const activeIntervalLabel =
+    INTERVAL_OPTIONS.find((opt) => opt.value === intervalSeconds)?.shortLabel ?? '1 min';
 
   return (
     <div className="gmail-poller-card" data-testid="gmail-poller-card">
@@ -129,6 +167,42 @@ export function GmailPollerCard({
           <RefreshIcon size={14} className={isTriggering ? 'icon-spin' : ''} />
           <span>{isTriggering ? 'Leyendo bandeja…' : 'Leer bandeja ahora'}</span>
         </button>
+      </div>
+
+      {/* Buzón de análisis por reenvío */}
+      <div className="gmail-forward-box" data-testid="gmail-forward-box">
+        <div className="gmail-forward-box__text">
+          <strong>Analizar por reenvío automático</strong>
+          <span>
+            Reenvía cualquier correo sospechoso a la cuenta Gmail monitoreada y el sistema lo
+            analizará automáticamente en el próximo ciclo.
+          </span>
+        </div>
+
+        <div className="gmail-forward-actions">
+          <label htmlFor="gmail-inbox-input" className="sr-only-input">
+            Correo del buzón monitoreado
+          </label>
+          <input
+            id="gmail-inbox-input"
+            type="email"
+            value={inboxEmail}
+            onChange={(e) => setInboxEmail(e.target.value)}
+            placeholder="buzon.phishguard@gmail.com"
+            className="form-input gmail-inbox-input"
+            data-testid="gmail-inbox-input"
+          />
+          <button
+            type="button"
+            className="btn btn--secondary btn--sm"
+            disabled={!isInboxEmailValid}
+            onClick={() => void handleCopyInbox()}
+            data-testid="copy-gmail-inbox-btn"
+          >
+            {copiedInbox ? <CheckIcon size={14} /> : null}
+            <span>{copiedInbox ? '¡Copiado!' : 'Copiar correo'}</span>
+          </button>
+        </div>
       </div>
 
       {gmailJob && (
@@ -163,22 +237,24 @@ export function GmailPollerCard({
           <label className="gmail-interval-label">
             <ClockIcon size={14} />
             <select
-              value={intervalMinutes}
-              onChange={(e) => setIntervalMinutes(Number(e.target.value) as IntervalMinutes)}
+              value={intervalSeconds}
+              onChange={(e) => setIntervalSeconds(Number(e.target.value) as IntervalSeconds)}
               className="gmail-interval-select"
               aria-label="Frecuencia de lectura automática"
               data-testid="gmail-autopoller-interval"
             >
-              <option value={1}>Cada 1 min</option>
-              <option value={5}>Cada 5 min</option>
-              <option value={15}>Cada 15 min</option>
+              {INTERVAL_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </label>
         </div>
 
         <span className="gmail-poller-note">
           {autoEnabled
-            ? `Leyendo bandeja automáticamente cada ${intervalMinutes} min mientras esta pestaña esté abierta.`
+            ? `Leyendo bandeja automáticamente cada ${activeIntervalLabel} mientras esta pestaña esté abierta.`
             : 'Para lectura continua 24/7 sin pestaña abierta, configure un Cron Job hacia POST /api/jobs/gmail/run.'}
         </span>
       </div>

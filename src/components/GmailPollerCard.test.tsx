@@ -79,7 +79,7 @@ describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
     });
   });
 
-  it('permite activar lectura automática y cambiar el intervalo de consulta', () => {
+  it('permite activar lectura automática, cambiar intervalo a 30 seg y habilitar copiar buzón', () => {
     render(
       <GmailPollerCard
         gmailIntegration={{ estado: 'ok' }}
@@ -92,10 +92,17 @@ describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
     const select = screen.getByTestId('gmail-autopoller-interval') as HTMLSelectElement;
 
     fireEvent.click(toggle);
-    fireEvent.change(select, { target: { value: '15' } });
+    fireEvent.change(select, { target: { value: '30' } });
 
     expect(toggle.checked).toBe(true);
-    expect(select.value).toBe('15');
-    expect(screen.getByText(/Leyendo bandeja automáticamente cada 15 min/i)).toBeInTheDocument();
+    expect(select.value).toBe('30');
+    expect(screen.getByText(/Leyendo bandeja automáticamente cada 30 seg/i)).toBeInTheDocument();
+
+    const copyBtn = screen.getByTestId('copy-gmail-inbox-btn');
+    expect(copyBtn).toBeDisabled();
+
+    const inboxInput = screen.getByTestId('gmail-inbox-input');
+    fireEvent.change(inboxInput, { target: { value: 'buzon@empresa.com' } });
+    expect(copyBtn).not.toBeDisabled();
   });
 });

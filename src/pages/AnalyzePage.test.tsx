@@ -171,14 +171,22 @@ describe('P03 · Analizar correo (§4.2 + modo .eml y muestras dinámicas)', () 
   });
 
   it('en Imagen / Captura sintetiza el texto OCR de una imagen y envía el análisis', async () => {
-    vi.spyOn(emailOcr, 'extractTextFromImage').mockResolvedValueOnce(
-      [
+    vi.spyOn(emailOcr, 'extractOcrFromImage').mockResolvedValueOnce({
+      confidence: 92,
+      text: [
         'De: premio@sorteo-falso.com',
+        'Para: usuario@gmail.com',
         'Asunto: Te ganaste un iPhone 16',
         '',
         'Envía tu tarjeta para reclamar el premio urgente.',
       ].join('\n'),
-    );
+      lines: [
+        { text: 'De: premio@sorteo-falso.com', confidence: 95 },
+        { text: 'Para: usuario@gmail.com', confidence: 94 },
+        { text: 'Asunto: Te ganaste un iPhone 16', confidence: 93 },
+        { text: 'Envía tu tarjeta para reclamar el premio urgente.', confidence: 91 },
+      ],
+    });
 
     renderAnalyzePage();
 
@@ -192,7 +200,9 @@ describe('P03 · Analizar correo (§4.2 + modo .eml y muestras dinámicas)', () 
       expect(screen.getByTestId('ocr-synthesized-form')).toBeInTheDocument();
     });
 
+    expect(screen.getByTestId('ocr-confidence-pill')).toHaveTextContent('Confianza OCR: 92 %');
     expect(screen.getByLabelText(/Remitente detectado/)).toHaveValue('premio@sorteo-falso.com');
+    expect(screen.getByLabelText(/Destinatario \(opcional\)/)).toHaveValue('usuario@gmail.com');
     expect(screen.getByLabelText(/Asunto detectado/)).toHaveValue('Te ganaste un iPhone 16');
     expect(screen.getByLabelText(/Cuerpo extraído/)).toHaveValue(
       'Envía tu tarjeta para reclamar el premio urgente.',

@@ -19,7 +19,7 @@ import {
 } from '@/components/Icons';
 import { TabPanel, Tabs } from '@/components/Tabs';
 import { createAnalysis, getSamples } from '@/lib/api';
-import { extractTextFromImage, parseOcrEmailText, type OcrProgress } from '@/lib/emailOcr';
+import { extractOcrFromImage, parseOcrEmailResult, type OcrProgress } from '@/lib/emailOcr';
 import { getAnalizarErrorMessage } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
 import { routes } from '@/lib/routes';
@@ -77,6 +77,8 @@ export function AnalyzePage() {
   const [isRunningOcr, setIsRunningOcr] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<OcrProgress | null>(null);
   const [ocrWarnings, setOcrWarnings] = useState<string[]>([]);
+  const [ocrConfidence, setOcrConfidence] = useState<number | null>(null);
+  const [ocrRawText, setOcrRawText] = useState<string>('');
   const [ocrCompleted, setOcrCompleted] = useState(false);
   const [imgRemitente, setImgRemitente] = useState('');
   const [imgDestinatario, setImgDestinatario] = useState('');
@@ -230,6 +232,8 @@ export function AnalyzePage() {
     setIsRunningOcr(false);
     setOcrProgress(null);
     setOcrWarnings([]);
+    setOcrConfidence(null);
+    setOcrRawText('');
     setOcrCompleted(false);
     setImgRemitente('');
     setImgDestinatario('');
@@ -250,19 +254,23 @@ export function AnalyzePage() {
     setIsRunningOcr(true);
     setImageError(null);
     setOcrWarnings([]);
+    setOcrConfidence(null);
+    setOcrRawText('');
     setOcrCompleted(false);
     setOcrProgress({ status: 'Iniciando lectura OCR…', progress: 5 });
 
     try {
-      const rawText = await extractTextFromImage(file, setOcrProgress, controller.signal);
+      const extraction = await extractOcrFromImage(file, setOcrProgress, controller.signal);
       if (controller.signal.aborted) return;
 
-      const parsed = parseOcrEmailText(rawText);
+      const parsed = parseOcrEmailResult(extraction);
       setImgRemitente(parsed.remitente);
       setImgDestinatario(parsed.destinatario);
       setImgAsunto(parsed.asunto);
       setImgCuerpo(parsed.cuerpo);
       setOcrWarnings(parsed.advertencias);
+      setOcrConfidence(parsed.confianza ?? null);
+      setOcrRawText(parsed.textoCrudo);
       setOcrCompleted(true);
       setImgTouched(false);
       setImgFieldErrors({});
@@ -834,7 +842,14 @@ export function AnalyzePage() {
             <div className="ocr-synthesized-card" data-testid="ocr-synthesized-form">
               <div className="ocr-synthesized-header">
                 <div>
-                  <h3>Texto sintetizado desde la captura</h3>
+                  <div className="ocr-synthesized-title-row">
+                    <h3>Texto sintetizado desde la captura</h3>
+                    {ocrConfidence !== null && ocrConfidence > 0 && (
+                      <span className="ocr-confidence-pill" data-testid="ocr-confidence-pill">
+                        Confianza OCR: {ocrConfidence} %
+                      </span>
+                    )}
+                  </div>
                   <p className="ocr-synthesized-hint">
                     Verifique o complete los campos extraídos antes de enviar al motor de detección.
                   </p>
@@ -964,6 +979,13 @@ export function AnalyzePage() {
                   </p>
                 )}
               </div>
+
+              {ocrRawText && (
+                <details className="ocr-raw-details">
+                  <summary>Ver texto crudo detectado por OCR</summary>
+                  <pre className="ocr-raw-pre">{ocrRawText}</pre>
+                </details>
+              )}
             </div>
           )}
         </TabPanel>
