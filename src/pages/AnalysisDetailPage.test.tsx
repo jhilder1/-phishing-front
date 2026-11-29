@@ -256,4 +256,26 @@ describe('P04 · Detalle de análisis (§4.3 + forense, feedback y borrado)', ()
     expect(toggleBtn).toHaveTextContent('Ver menos');
     expect(screen.getByTestId('p04-e11')).toHaveTextContent(longBody);
   });
+
+  it('muestra la tarjeta ciudadana de recomendación "¿Qué debo hacer?" y permite copiar el resumen', async () => {
+    vi.spyOn(api, 'getAnalysis').mockResolvedValueOnce(MOCK_ANALISIS_MALICIOSO);
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    renderDetail();
+
+    const actionCard = await screen.findByTestId('citizen-action-card');
+    expect(actionCard).toHaveTextContent(/Alto riesgo: no interactúe con este correo/i);
+    expect(actionCard).toHaveTextContent(/No haga clic en ningún enlace/i);
+
+    fireEvent.click(screen.getByTestId('copy-summary-btn'));
+
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('copy-summary-btn')).toHaveTextContent('¡Resumen copiado!');
+    });
+  });
 });

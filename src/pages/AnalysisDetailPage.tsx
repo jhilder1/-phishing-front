@@ -45,6 +45,57 @@ function getAuthToneClass(status: string): string {
   return 'auth-badge--neutral';
 }
 
+interface CitizenGuidance {
+  title: string;
+  tone: 'malicious' | 'suspicious' | 'review' | 'clean';
+  steps: string[];
+}
+
+function getCitizenGuidance(veredicto: string): CitizenGuidance {
+  if (veredicto === 'malicioso') {
+    return {
+      title: 'Alto riesgo: no interactúe con este correo',
+      tone: 'malicious',
+      steps: [
+        'No haga clic en ningún enlace ni descargue archivos adjuntos.',
+        'No comparta contraseñas, códigos bancarios ni fotos de su tarjeta.',
+        'Marque el mensaje como phishing o spam y elimínelo de su bandeja.',
+      ],
+    };
+  }
+  if (veredicto === 'sospechoso') {
+    return {
+      title: 'Precaución: verifique el origen antes de responder',
+      tone: 'suspicious',
+      steps: [
+        'Confirme por un canal oficial (teléfono o web oficial) si el remitente es real.',
+        'Evite abrir enlaces hasta comprobar que el dominio pertenece a la entidad.',
+        'Si le piden dinero, claves o datos personales, trátelo como posible engaño.',
+      ],
+    };
+  }
+  if (veredicto === 'revision_manual') {
+    return {
+      title: 'Requiere revisión adicional antes de confiar',
+      tone: 'review',
+      steps: [
+        'Algunas comprobaciones automáticas no pudieron completarse.',
+        'No abra enlaces ni adjuntos hasta validar manualmente al remitente.',
+        'Si es un correo laboral o institucional, consulte con soporte antes de actuar.',
+      ],
+    };
+  }
+  return {
+    title: 'No se detectaron señales conocidas de phishing',
+    tone: 'clean',
+    steps: [
+      'El análisis no encontró indicadores habituales de fraude en este correo.',
+      'Mantenga precaución si el mensaje solicita dinero, contraseñas o datos bancarios.',
+      'Verifique siempre que la dirección del remitente coincida con el contacto esperado.',
+    ],
+  };
+}
+
 /**
  * P04 · Detalle de análisis (§4.3 + acciones del analista y forense completo).
  */
@@ -68,6 +119,7 @@ export function AnalysisDetailPage() {
   } | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
 
   const fetchAnalysis = async (analysisId: string) => {
     setLoading(true);
@@ -153,6 +205,46 @@ export function AnalysisDetailPage() {
     }
   };
 
+  const handleCopySummary = async () => {
+    if (!analysis) return;
+    const guidance = getCitizenGuidance(analysis.resultado?.veredicto ?? 'sin_indicadores');
+    const summaryText = [
+      `Resultado Detector de Phishing: ${getVeredictoLabel(analysis.resultado.veredicto)} (Score ${analysis.resultado.score}/100)`,
+      `Remitente: ${analysis.correo.remitente || 'No especificado'}`,
+      `Asunto: ${analysis.correo.asunto || '(Sin asunto)'}`,
+      `Recomendación: ${guidance.title}`,
+    ].join('\n');
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(summaryText);
+        setCopiedSummary(true);
+        window.setTimeout(() => setCopiedSummary(false), 2000);
+        return;
+      }
+    } catch {
+      // Fallback clásico de portapapeles
+    }
+
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = summaryText;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (ok) {
+        setCopiedSummary(true);
+        window.setTimeout(() => setCopiedSummary(false), 2000);
+      }
+    } catch {
+      // Ignorar si el navegador restringe portapapeles
+    }
+  };
+
   // AC-DET-05: id inválido o recurso inexistente en la API muestra G01
   if (!isIdFormatValid || isNotFound) {
     return <NotFoundPage />;
@@ -179,6 +271,7 @@ export function AnalysisDetailPage() {
 
   const veredicto = analysis.resultado?.veredicto ?? 'sin_indicadores';
   const veredictoLabel = getVeredictoLabel(veredicto);
+  const citizenGuidance = getCitizenGuidance(veredicto);
 
   let VerdictIcon = CheckIcon;
   let verdictClass = 'verdict-heading--clean';
@@ -249,12 +342,37 @@ export function AnalysisDetailPage() {
           {analysis.accion && (
             <span className="meta-pill">
               {analysis.accion.simulada
-                ? 'Simulado (dry-run)'
+                ? 'Solo evaluación'
                 : `Acción: ${analysis.accion.ejecutada ?? 'aplicada'}`}
             </span>
           )}
         </div>
       </header>
+
+      {/* Etapa 3: Guía clara de qué hacer para cualquier persona */}
+      <section
+        className={`citizen-action-card citizen-action-card--${citizenGuidance.tone}`}
+        aria-label="Recomendación inmediata"
+        data-testid="citizen-action-card"
+      >
+        <div className="citizen-action-card__header">
+          <h2 className="citizen-action-card__title">¿Qué debo hacer? · {citizenGuidance.title}</h2>
+          <button
+            type="button"
+            className="btn btn--secondary btn--sm"
+            onClick={() => void handleCopySummary()}
+            data-testid="copy-summary-btn"
+          >
+            {copiedSummary ? <CheckIcon size={14} /> : null}
+            <span>{copiedSummary ? '¡Resumen copiado!' : 'Copiar resumen'}</span>
+          </button>
+        </div>
+        <ul className="citizen-action-card__list">
+          {citizenGuidance.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ul>
+      </section>
 
       {/* Barra de acciones del analista: Feedback y Eliminación */}
       <section className="analyst-actions-bar" aria-label="Acciones del analista">

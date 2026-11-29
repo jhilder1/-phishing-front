@@ -309,19 +309,29 @@ export function HistoryPage() {
         <div>
           {/* P05-E1 */}
           <h1>Historial de análisis</h1>
+          {!loading && !error && (
+            <p className="page-subtitle">
+              {total === 1 ? '1 análisis encontrado' : `${total} análisis encontrados`}
+            </p>
+          )}
         </div>
-        <button
-          type="button"
-          className="btn btn--secondary btn--sm"
-          onClick={handleExportCsv}
-          disabled={
-            exporting || selectedVeredictos.length === 0 || selectedSeveridades.length === 0
-          }
-          data-testid="export-csv-btn"
-        >
-          <DownloadIcon size={16} />
-          <span>{exporting ? 'Exportando…' : 'Exportar CSV'}</span>
-        </button>
+        <div className="history-header__actions">
+          <Link to={routes.analyze} className="btn btn--primary btn--sm">
+            <span>Analizar correo</span>
+          </Link>
+          <button
+            type="button"
+            className="btn btn--secondary btn--sm"
+            onClick={handleExportCsv}
+            disabled={
+              exporting || selectedVeredictos.length === 0 || selectedSeveridades.length === 0
+            }
+            data-testid="export-csv-btn"
+          >
+            <DownloadIcon size={16} />
+            <span>{exporting ? 'Exportando…' : 'Exportar CSV'}</span>
+          </button>
+        </div>
       </header>
 
       {exportError && (

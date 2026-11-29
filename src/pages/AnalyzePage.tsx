@@ -614,6 +614,22 @@ export function AnalyzePage() {
         guardarse.
       </div>
 
+      {/* Guía rápida en 3 pasos */}
+      <ol className="analyze-steps-bar" aria-label="Pasos para analizar un correo">
+        <li className="analyze-step-chip">
+          <span className="analyze-step-chip__num">1</span>
+          <span>Elija cómo ingresar el correo (texto, .eml o captura)</span>
+        </li>
+        <li className="analyze-step-chip">
+          <span className="analyze-step-chip__num">2</span>
+          <span>Verifique los datos detectados</span>
+        </li>
+        <li className="analyze-step-chip">
+          <span className="analyze-step-chip__num">3</span>
+          <span>Reciba el nivel de riesgo y qué hacer</span>
+        </li>
+      </ol>
+
       {/* P03-E3: Pestañas */}
       <Tabs items={TABS} activeId={activeTab} onChange={handleTabChange} />
 
@@ -728,28 +744,31 @@ export function AnalyzePage() {
             )}
           </div>
 
-          <div className="form-group">
-            <label htmlFor="cabeceras-input" className="form-label">
-              Cabeceras (opcional)
-            </label>
-            <textarea
-              ref={cabecerasTextareaRef}
-              id="cabeceras-input"
-              rows={4}
-              maxLength={MAX_CABECERAS_LEN}
-              value={cabeceras}
-              disabled={isSubmitting}
-              onChange={(e) => setCabeceras(e.target.value)}
-              placeholder="Received: from mail.example.com..."
-              className={`form-textarea ${pegarTouched && pegarErrors.cabeceras ? 'form-textarea--error' : ''}`}
-              aria-describedby={pegarErrors.cabeceras ? 'cabeceras-error' : undefined}
-            />
-            {pegarTouched && pegarErrors.cabeceras && (
-              <p id="cabeceras-error" className="form-error" role="alert">
-                {pegarErrors.cabeceras}
-              </p>
-            )}
-          </div>
+          <details className="advanced-options">
+            <summary>Opciones técnicas: agregar cabeceras del correo (opcional)</summary>
+            <div className="form-group advanced-options__body">
+              <label htmlFor="cabeceras-input" className="form-label">
+                Cabeceras (opcional)
+              </label>
+              <textarea
+                ref={cabecerasTextareaRef}
+                id="cabeceras-input"
+                rows={4}
+                maxLength={MAX_CABECERAS_LEN}
+                value={cabeceras}
+                disabled={isSubmitting}
+                onChange={(e) => setCabeceras(e.target.value)}
+                placeholder="Received: from mail.example.com..."
+                className={`form-textarea ${pegarTouched && pegarErrors.cabeceras ? 'form-textarea--error' : ''}`}
+                aria-describedby={pegarErrors.cabeceras ? 'cabeceras-error' : undefined}
+              />
+              {pegarTouched && pegarErrors.cabeceras && (
+                <p id="cabeceras-error" className="form-error" role="alert">
+                  {pegarErrors.cabeceras}
+                </p>
+              )}
+            </div>
+          </details>
         </TabPanel>
 
         {/* Modo B: Subir archivo .eml */}
@@ -852,6 +871,11 @@ export function AnalyzePage() {
               data-testid="image-file-input"
             />
           </div>
+
+          <p className="image-capture-tip">
+            Consejo: para mejores resultados, tome la captura con los detalles del remitente
+            visibles (en Gmail toque la flecha junto al nombre del remitente).
+          </p>
 
           {imageError && (
             <p className="form-error" role="alert" data-testid="image-error">
@@ -1159,22 +1183,25 @@ export function AnalyzePage() {
           )}
         </TabPanel>
 
-        {/* Opción compartida dry_run */}
-        <div className="dry-run-toggle">
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={dryRun}
-              disabled={isSubmitting}
-              onChange={(e) => setDryRun(e.target.checked)}
-              data-testid="dry-run-checkbox"
-            />
-            <span>Modo simulación (dry-run)</span>
-          </label>
-          <span className="dry-run-toggle__hint">
-            No ejecuta acciones reales en Gmail ni Jira durante el análisis.
-          </span>
-        </div>
+        {/* Opciones avanzadas */}
+        <details className="advanced-options">
+          <summary>Opciones avanzadas del análisis</summary>
+          <div className="dry-run-toggle advanced-options__body">
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={dryRun}
+                disabled={isSubmitting}
+                onChange={(e) => setDryRun(e.target.checked)}
+                data-testid="dry-run-checkbox"
+              />
+              <span>Solo evaluar (sin ejecutar acciones automáticas)</span>
+            </label>
+            <span className="dry-run-toggle__hint">
+              Analiza el correo sin mover mensajes en Gmail ni generar alertas externas.
+            </span>
+          </div>
+        </details>
 
         {/* Mensaje de error en línea sin perder lo digitado (§4.2) */}
         {apiError && (

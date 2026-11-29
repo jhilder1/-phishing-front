@@ -29,7 +29,7 @@ export function LandingPage() {
         <div className="lp-hero__badge">
           <span className="lp-hero__badge-dot" aria-hidden="true" />
           <span className="lp-hero__badge-text">
-            PLATAFORMA SOC EMPRESARIAL · DEFENSA CONTRA PHISHING v2.0
+            PROTECCIÓN CONTRA PHISHING · ANÁLISIS EN TIEMPO REAL
           </span>
         </div>
 
@@ -38,9 +38,9 @@ export function LandingPage() {
         </h1>
 
         <p className="lp-hero__subtitle">
-          Proteja la infraestructura corporativa frente a campañas avanzadas de suplantación BEC,
-          ingeniería social y fraude de credenciales. Triaje sintáctico en menos de 50 milisegundos
-          y razonamiento semántico profundo con privacidad blindada.
+          Verifique al instante si un correo sospechoso intenta robar sus datos, suplantar a su
+          banco o engañarle con falsos premios. Pegue el mensaje, suba un archivo .eml o cargue una
+          captura de pantalla con privacidad protegida.
         </p>
 
         <div className="lp-hero__cta-group">
@@ -78,7 +78,7 @@ export function LandingPage() {
               aria-hidden="true"
             />
             <span className="lp-telemetry-chip__label">Motor IA:</span>
-            <strong className="lp-telemetry-chip__val">LLM Contextual Activo</strong>
+            <strong className="lp-telemetry-chip__val">Análisis inteligente activo</strong>
           </div>
           <div className="lp-telemetry-chip">
             <span
@@ -86,7 +86,7 @@ export function LandingPage() {
               aria-hidden="true"
             />
             <span className="lp-telemetry-chip__label">Privacidad:</span>
-            <strong className="lp-telemetry-chip__val">Zero-Retention (PII Sanitized)</strong>
+            <strong className="lp-telemetry-chip__val">Datos personales enmascarados</strong>
           </div>
           <div className="lp-telemetry-chip">
             <span
@@ -118,12 +118,10 @@ export function LandingPage() {
               <span className="dot dot--amber" />
               <span className="dot dot--green" />
             </div>
-            <div className="soc-window-title">
-              soc-threat-inspector · email-sample-phishing-credenciales.eml
-            </div>
+            <div className="soc-window-title">Ejemplo de correo fraudulento detectado</div>
             <div className="soc-window-status">
               <span className="status-live-indicator" aria-hidden="true" />
-              <span>LIVE INSPECTION</span>
+              <span>EJEMPLO EN VIVO</span>
             </div>
           </div>
 
@@ -329,11 +327,10 @@ export function LandingPage() {
       <section className="lp-cta-banner">
         <div className="lp-cta-banner__inner">
           <h2 className="lp-cta-banner__title">
-            Comience a proteger su organización contra ataques de ingeniería social
+            Proteja su correo electrónico contra estafas y suplantación de identidad
           </h2>
           <p className="lp-cta-banner__desc">
-            Explore la telemetría en el tablero de control o cargue una muestra sospechosa para un
-            diagnóstico instantáneo.
+            Revise las estadísticas del tablero o analice cualquier correo sospechoso en segundos.
           </p>
           <div className="lp-cta-banner__actions">
             <Link to={routes.dashboard} className="btn btn--lp-primary">

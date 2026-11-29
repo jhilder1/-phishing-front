@@ -188,9 +188,16 @@ export function DashboardPage() {
       key: 'asunto',
       header: 'Asunto',
       render: (item: AnalisisListItem) => (
-        <Link to={routes.detail(item.id)} className="analysis-link">
-          {truncateText(item.correo.asunto || '(Sin asunto)', 60)}
-        </Link>
+        <div className="analysis-subject-cell">
+          <Link to={routes.detail(item.id)} className="analysis-link">
+            {truncateText(item.correo.asunto || '(Sin asunto)', 60)}
+          </Link>
+          {item.origen === 'gmail' && (
+            <span className="origin-badge origin-badge--gmail" title="Recibido desde Gmail">
+              Gmail
+            </span>
+          )}
+        </div>
       ),
     },
     {
@@ -211,10 +218,10 @@ export function DashboardPage() {
 
   const integrationEntries = integrations
     ? [
-        { key: 'mongo', label: 'MongoDB', info: integrations.mongo },
-        { key: 'virustotal', label: 'VirusTotal', info: integrations.virustotal },
-        { key: 'modelo', label: 'Modelo IA', info: integrations.modelo },
-        { key: 'gmail', label: 'Gmail', info: integrations.gmail },
+        { key: 'mongo', label: 'Base de datos', info: integrations.mongo },
+        { key: 'virustotal', label: 'Verificación de enlaces', info: integrations.virustotal },
+        { key: 'modelo', label: 'Motor de IA', info: integrations.modelo },
+        { key: 'gmail', label: 'Bandeja Gmail', info: integrations.gmail },
       ]
     : [];
 
@@ -282,17 +289,17 @@ export function DashboardPage() {
           </strong>
         </div>
         <div className="soc-mini-metric">
-          <span className="soc-mini-metric__label">Consultas VirusTotal</span>
+          <span className="soc-mini-metric__label">Enlaces verificados</span>
           <strong className="soc-mini-metric__value">
             {formatNumber(metrics.consultas_vt ?? 0)}
             {typeof metrics.aciertos_cache_pct === 'number'
-              ? ` (${formatPercent(metrics.aciertos_cache_pct)} caché)`
+              ? ` (${formatPercent(metrics.aciertos_cache_pct)} en caché)`
               : ''}
           </strong>
         </div>
         {metrics.por_ruta && (
           <div className="soc-mini-metric">
-            <span className="soc-mini-metric__label">Rutas (Reglas / Heurística / IA)</span>
+            <span className="soc-mini-metric__label">Análisis (Reglas / Rápido / IA)</span>
             <strong className="soc-mini-metric__value">
               {formatNumber(metrics.por_ruta.reglas ?? 0)} /{' '}
               {formatNumber(metrics.por_ruta.heuristica ?? 0)} /{' '}
@@ -404,7 +411,7 @@ export function DashboardPage() {
           <div className="integrations-panel__header">
             <div className="integrations-panel__title-wrap">
               <ActivityIcon size={18} />
-              <h2>Estado de integraciones</h2>
+              <h2>Estado del sistema</h2>
             </div>
           </div>
 
@@ -418,10 +425,7 @@ export function DashboardPage() {
                 >
                   <span className="integration-pill__dot" aria-hidden="true" />
                   <span className="integration-pill__name">{item.label}:</span>
-                  <strong>
-                    {isOk ? 'Activo' : 'Degradado'}
-                    {item.info?.modo ? ` (${item.info.modo})` : ''}
-                  </strong>
+                  <strong>{isOk ? 'Activo' : 'Inactivo'}</strong>
                 </div>
               );
             })}
