@@ -386,8 +386,9 @@ export function DashboardPage() {
                   <YAxis
                     type="category"
                     dataKey="descripcion"
-                    tick={{ fontSize: 12, fill: '#1a1a1a' }}
-                    width={150}
+                    tick={{ fontSize: 11, fill: '#1a1a1a' }}
+                    tickFormatter={(val: string) => truncateText(String(val), 24)}
+                    width={132}
                   />
                   <Tooltip
                     formatter={(val: number) => [val, 'Conteo']}

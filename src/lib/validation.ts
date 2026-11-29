@@ -31,6 +31,10 @@ export interface FormErrorsModoImagen {
   archivo?: string;
 }
 
+export interface FormErrorsModoEnlace {
+  enlace?: string;
+}
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const CASOS_MUESTRA_VALIDOS = [
@@ -51,6 +55,7 @@ export function isEmailValid(email: string): boolean {
 
 export function validateModoPegar(values: {
   remitente: string;
+  sinRemitente?: boolean;
   destinatario?: string;
   asunto: string;
   cuerpo: string;
@@ -63,7 +68,7 @@ export function validateModoPegar(values: {
   const errors: FormErrorsModoPegar = {};
 
   const remitenteTrim = values.remitente?.trim() ?? '';
-  if (!remitenteTrim || !isEmailValid(remitenteTrim)) {
+  if (!values.sinRemitente && (!remitenteTrim || !isEmailValid(remitenteTrim))) {
     errors.remitente = 'Ingrese un correo válido, por ejemplo nombre@dominio.com.';
   }
 
@@ -173,5 +178,36 @@ export function validateModoImagen(file: File | null): {
   return {
     isValid: Object.keys(errors).length === 0,
     errors,
+  };
+}
+
+export function extractUrlsFromText(raw: string): string[] {
+  const matches = raw.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  return Array.from(new Set(matches.map((u) => u.trim())));
+}
+
+export function validateModoEnlace(rawUrlInput: string): {
+  isValid: boolean;
+  errors: FormErrorsModoEnlace;
+  urls: string[];
+} {
+  const errors: FormErrorsModoEnlace = {};
+  const trimmed = rawUrlInput.trim();
+  const normalized =
+    trimmed && !/^https?:\/\//i.test(trimmed) && /^[a-z0-9.-]+\.[a-z]{2,}/i.test(trimmed)
+      ? `https://${trimmed}`
+      : trimmed;
+  const urls = extractUrlsFromText(normalized);
+
+  if (!trimmed) {
+    errors.enlace = 'Pegue al menos un enlace sospechoso (ej. https://ejemplo.com/acceso).';
+  } else if (urls.length === 0) {
+    errors.enlace = 'Ingrese una dirección web válida que comience por https:// o http://.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+    urls,
   };
 }

@@ -30,19 +30,22 @@ import {
   MAX_CABECERAS_LEN,
   MAX_CUERPO_LEN,
   validateModoEml,
+  validateModoEnlace,
   validateModoImagen,
   validateModoMuestra,
   validateModoPegar,
   type FormErrorsModoEml,
+  type FormErrorsModoEnlace,
   type FormErrorsModoPegar,
 } from '@/lib/validation';
 
-type TabMode = 'pegar' | 'eml' | 'imagen' | 'muestra';
+type TabMode = 'pegar' | 'eml' | 'imagen' | 'enlace' | 'muestra';
 
 const TABS = [
   { id: 'pegar', label: 'Pegar contenido' },
   { id: 'eml', label: 'Subir archivo .eml' },
   { id: 'imagen', label: 'Imagen / Captura' },
+  { id: 'enlace', label: 'Verificar enlace' },
   { id: 'muestra', label: 'Caso de ejemplo' },
 ];
 
@@ -57,12 +60,19 @@ export function AnalyzePage() {
 
   // Formulario Modo Pegar
   const [remitente, setRemitente] = useState('');
+  const [pegarSinRemitente, setPegarSinRemitente] = useState(false);
   const [destinatario, setDestinatario] = useState('');
   const [asunto, setAsunto] = useState('');
   const [cuerpo, setCuerpo] = useState('');
   const [cabeceras, setCabeceras] = useState('');
   const [pegarErrors, setPegarErrors] = useState<FormErrorsModoPegar>({});
   const [pegarTouched, setPegarTouched] = useState(false);
+
+  // Formulario Modo Enlace rápido
+  const [quickUrl, setQuickUrl] = useState('');
+  const [quickUrlNote, setQuickUrlNote] = useState('');
+  const [enlaceTouched, setEnlaceTouched] = useState(false);
+  const [enlaceErrors, setEnlaceErrors] = useState<FormErrorsModoEnlace>({});
 
   // Formulario Modo EML
   const [emlFile, setEmlFile] = useState<File | null>(null);
@@ -86,6 +96,7 @@ export function AnalyzePage() {
   );
   const [extractionProvider, setExtractionProvider] = useState<string>('');
   const [imgRemitente, setImgRemitente] = useState('');
+  const [imgSinRemitente, setImgSinRemitente] = useState(false);
   const [imgDestinatario, setImgDestinatario] = useState('');
   const [imgAsunto, setImgAsunto] = useState('');
   const [imgCuerpo, setImgCuerpo] = useState('');
@@ -162,9 +173,10 @@ export function AnalyzePage() {
   const safeSamples = Array.isArray(samples) ? samples : [];
   const availableSampleIds = safeSamples.length > 0 ? safeSamples.map((s) => s.id) : undefined;
 
-  // Validación en vivo de Modo Pegar, EML e Imagen
+  // Validación en vivo de Modo Pegar, EML, Imagen y Enlace
   const validationResult = validateModoPegar({
     remitente,
+    sinRemitente: pegarSinRemitente,
     destinatario,
     asunto,
     cuerpo,
@@ -173,12 +185,14 @@ export function AnalyzePage() {
 
   const imgValidationResult = validateModoPegar({
     remitente: imgRemitente,
+    sinRemitente: imgSinRemitente,
     destinatario: imgDestinatario,
     asunto: imgAsunto,
     cuerpo: imgCuerpo,
   });
 
   const emlValidationResult = validateModoEml(emlFile);
+  const enlaceValidationResult = validateModoEnlace(quickUrl);
 
   const isFormValid =
     activeTab === 'pegar'
@@ -187,7 +201,9 @@ export function AnalyzePage() {
         ? emlValidationResult.isValid
         : activeTab === 'imagen'
           ? !isRunningOcr && ocrCompleted && imgValidationResult.isValid
-          : validateModoMuestra(selectedSampleId, availableSampleIds).isValid;
+          : activeTab === 'enlace'
+            ? enlaceValidationResult.isValid
+            : validateModoMuestra(selectedSampleId, availableSampleIds).isValid;
 
   const handleBlurField = () => {
     setPegarTouched(true);
@@ -243,6 +259,7 @@ export function AnalyzePage() {
     setExtractionSource(null);
     setExtractionProvider('');
     setImgRemitente('');
+    setImgSinRemitente(false);
     setImgDestinatario('');
     setImgAsunto('');
     setImgCuerpo('');
@@ -466,7 +483,14 @@ export function AnalyzePage() {
     setCanRetry(false);
 
     if (activeTab === 'pegar') {
-      const check = validateModoPegar({ remitente, destinatario, asunto, cuerpo, cabeceras });
+      const check = validateModoPegar({
+        remitente,
+        sinRemitente: pegarSinRemitente,
+        destinatario,
+        asunto,
+        cuerpo,
+        cabeceras,
+      });
       if (!check.isValid) {
         setPegarErrors(check.errors);
         setPegarTouched(true);
@@ -488,6 +512,7 @@ export function AnalyzePage() {
     } else if (activeTab === 'imagen') {
       const imgCheck = validateModoPegar({
         remitente: imgRemitente,
+        sinRemitente: imgSinRemitente,
         destinatario: imgDestinatario,
         asunto: imgAsunto,
         cuerpo: imgCuerpo,
@@ -500,6 +525,13 @@ export function AnalyzePage() {
           imgDestinatarioInputRef.current?.focus();
         else if (imgCheck.firstErrorField === 'asunto') imgAsuntoInputRef.current?.focus();
         else if (imgCheck.firstErrorField === 'cuerpo') imgCuerpoTextareaRef.current?.focus();
+        return;
+      }
+    } else if (activeTab === 'enlace') {
+      const urlCheck = validateModoEnlace(quickUrl);
+      if (!urlCheck.isValid) {
+        setEnlaceErrors(urlCheck.errors);
+        setEnlaceTouched(true);
         return;
       }
     }
@@ -523,7 +555,7 @@ export function AnalyzePage() {
         result = await createAnalysis(
           {
             modo: 'pegar',
-            remitente: remitente.trim(),
+            remitente: pegarSinRemitente ? 'sin-remitente@mensaje.local' : remitente.trim(),
             destinatario: destinatario.trim() || undefined,
             asunto: asunto.trim(),
             cuerpo: cuerpo.trim(),
@@ -536,10 +568,30 @@ export function AnalyzePage() {
         result = await createAnalysis(
           {
             modo: 'pegar',
-            remitente: imgRemitente.trim(),
+            remitente: imgSinRemitente ? 'sin-remitente@captura.local' : imgRemitente.trim(),
             destinatario: imgDestinatario.trim() || undefined,
             asunto: imgAsunto.trim(),
             cuerpo: imgCuerpo.trim(),
+            dry_run: dryRun,
+          },
+          controller.signal,
+        );
+      } else if (activeTab === 'enlace') {
+        const urls = enlaceValidationResult.urls;
+        const bodyParts = [
+          'Verificación rápida de enlaces sospechosos:',
+          ...urls,
+          quickUrlNote.trim() ? `\nContexto del usuario:\n${quickUrlNote.trim()}` : '',
+        ].filter(Boolean);
+        result = await createAnalysis(
+          {
+            modo: 'pegar',
+            remitente: 'verificacion-enlace@usuario.local',
+            asunto: `Verificación de enlace: ${urls[0] ?? quickUrl.trim()}`.slice(
+              0,
+              MAX_ASUNTO_LEN,
+            ),
+            cuerpo: bodyParts.join('\n'),
             dry_run: dryRun,
           },
           controller.signal,
@@ -647,15 +699,32 @@ export function AnalyzePage() {
                 type="email"
                 maxLength={254}
                 value={remitente}
-                disabled={isSubmitting}
+                disabled={isSubmitting || pegarSinRemitente}
                 onChange={(e) => setRemitente(e.target.value)}
                 onBlur={handleBlurField}
-                placeholder="nombre@dominio.com"
+                placeholder={
+                  pegarSinRemitente ? 'Omitido (SMS / WhatsApp / captura)' : 'nombre@dominio.com'
+                }
                 className={`form-input ${pegarTouched && pegarErrors.remitente ? 'form-input--error' : ''}`}
                 aria-describedby={pegarErrors.remitente ? 'remitente-error' : undefined}
                 aria-invalid={!!pegarErrors.remitente}
-                required
+                required={!pegarSinRemitente}
               />
+              <label className="checkbox-label no-sender-checkbox">
+                <input
+                  type="checkbox"
+                  checked={pegarSinRemitente}
+                  disabled={isSubmitting}
+                  onChange={(e) => {
+                    setPegarSinRemitente(e.target.checked);
+                    if (e.target.checked) {
+                      setPegarErrors((prev) => ({ ...prev, remitente: undefined }));
+                    }
+                  }}
+                  data-testid="no-sender-checkbox"
+                />
+                <span>No tengo el remitente (SMS, WhatsApp o mensaje parcial)</span>
+              </label>
               {pegarTouched && pegarErrors.remitente && (
                 <p id="remitente-error" className="form-error" role="alert">
                   {pegarErrors.remitente}
@@ -969,15 +1038,26 @@ export function AnalyzePage() {
                     Verifique o complete los campos extraídos antes de enviar al motor de detección.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn--secondary btn--sm"
-                  onClick={handleCopyOcrToPegar}
-                  disabled={isSubmitting}
-                  data-testid="copy-ocr-to-pegar-btn"
-                >
-                  Pasar a Pegar contenido
-                </button>
+                <div className="ocr-synthesized-actions">
+                  <button
+                    type="submit"
+                    className="btn btn--primary btn--sm"
+                    disabled={!imgValidationResult.isValid || isSubmitting}
+                    data-testid="quick-analyze-image-btn"
+                  >
+                    <ShieldIcon size={14} />
+                    <span>Analizar ahora</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    onClick={handleCopyOcrToPegar}
+                    disabled={isSubmitting}
+                    data-testid="copy-ocr-to-pegar-btn"
+                  >
+                    Pasar a Pegar contenido
+                  </button>
+                </div>
               </div>
 
               {ocrWarnings.length > 0 && (
@@ -1002,14 +1082,31 @@ export function AnalyzePage() {
                     type="email"
                     maxLength={254}
                     value={imgRemitente}
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || imgSinRemitente}
                     onChange={(e) => setImgRemitente(e.target.value)}
                     onBlur={handleImgBlurField}
-                    placeholder="nombre@dominio.com"
+                    placeholder={
+                      imgSinRemitente ? 'Omitido (captura sin remitente)' : 'nombre@dominio.com'
+                    }
                     className={`form-input ${imgTouched && imgFieldErrors.remitente ? 'form-input--error' : ''}`}
                     aria-invalid={!!imgFieldErrors.remitente}
-                    required
+                    required={!imgSinRemitente}
                   />
+                  <label className="checkbox-label no-sender-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={imgSinRemitente}
+                      disabled={isSubmitting}
+                      onChange={(e) => {
+                        setImgSinRemitente(e.target.checked);
+                        if (e.target.checked) {
+                          setImgFieldErrors((prev) => ({ ...prev, remitente: undefined }));
+                        }
+                      }}
+                      data-testid="img-no-sender-checkbox"
+                    />
+                    <span>No aparece el remitente en la captura</span>
+                  </label>
                   {imgTouched && imgFieldErrors.remitente && (
                     <p className="form-error" role="alert">
                       {imgFieldErrors.remitente}
@@ -1105,7 +1202,64 @@ export function AnalyzePage() {
           )}
         </TabPanel>
 
-        {/* Modo D: Caso de ejemplo */}
+        {/* Modo D: Verificador rápido de enlace sospechoso */}
+        <TabPanel id="enlace" activeId={activeTab}>
+          <div className="quick-url-card">
+            <div className="form-group">
+              <label htmlFor="quick-url-input" className="form-label">
+                Enlace sospechoso (URL) <span aria-hidden="true">*</span>
+              </label>
+              <input
+                id="quick-url-input"
+                type="url"
+                value={quickUrl}
+                disabled={isSubmitting}
+                onChange={(e) => {
+                  setQuickUrl(e.target.value);
+                  if (enlaceTouched) {
+                    setEnlaceErrors(validateModoEnlace(e.target.value).errors);
+                  }
+                }}
+                onBlur={() => {
+                  setEnlaceTouched(true);
+                  setEnlaceErrors(enlaceValidationResult.errors);
+                }}
+                placeholder="https://banco-verificacion-ejemplo.com/login"
+                className={`form-input ${enlaceTouched && enlaceErrors.enlace ? 'form-input--error' : ''}`}
+                data-testid="quick-url-input"
+                required
+              />
+              {enlaceTouched && enlaceErrors.enlace && (
+                <p className="form-error" role="alert">
+                  {enlaceErrors.enlace}
+                </p>
+              )}
+              <p className="image-capture-tip">
+                Pegue el enlace sin abrirlo. El sistema revisa su reputación, estructura y señales
+                de suplantación.
+              </p>
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="quick-url-note" className="form-label">
+                ¿Dónde recibió este enlace? (opcional)
+              </label>
+              <textarea
+                id="quick-url-note"
+                rows={3}
+                maxLength={1000}
+                value={quickUrlNote}
+                disabled={isSubmitting}
+                onChange={(e) => setQuickUrlNote(e.target.value)}
+                placeholder="Ej.: Me llegó por SMS diciendo que mi paquete está retenido..."
+                className="form-textarea"
+                data-testid="quick-url-note"
+              />
+            </div>
+          </div>
+        </TabPanel>
+
+        {/* Modo E: Caso de ejemplo */}
         <TabPanel id="muestra" activeId={activeTab}>
           {samplesError && (
             <div

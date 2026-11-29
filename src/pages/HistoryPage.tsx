@@ -60,6 +60,7 @@ export function HistoryPage() {
   const selectedSeveridades = parseSeveridadesParam(severidadParam);
 
   const [searchInput, setSearchInput] = useState(qParam);
+  const [originFilter, setOriginFilter] = useState<'todos' | 'gmail' | 'web'>('todos');
   const [items, setItems] = useState<AnalisisListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -189,6 +190,7 @@ export function HistoryPage() {
 
   const handleResetFilters = () => {
     setSearchInput('');
+    setOriginFilter('todos');
     setSearchParams(new URLSearchParams());
   };
 
@@ -236,7 +238,15 @@ export function HistoryPage() {
     }
   };
 
+  const visibleItems =
+    originFilter === 'todos'
+      ? items
+      : originFilter === 'gmail'
+        ? items.filter((item) => item.origen === 'gmail')
+        : items.filter((item) => item.origen !== 'gmail');
+
   const hasActiveFilters =
+    originFilter !== 'todos' ||
     selectedVeredictos.length < ALL_VEREDICTOS.length ||
     selectedSeveridades.length < ALL_SEVERIDADES.length ||
     Boolean(qParam.trim()) ||
@@ -339,6 +349,34 @@ export function HistoryPage() {
           {exportError}
         </div>
       )}
+
+      {/* Filtro rápido por origen */}
+      <div
+        className="origin-filter-bar"
+        role="group"
+        aria-label="Filtrar por origen"
+        data-testid="origin-filter-group"
+      >
+        <span className="origin-filter-bar__label">Origen:</span>
+        {(
+          [
+            { id: 'todos', label: 'Todos' },
+            { id: 'gmail', label: 'Gmail automático' },
+            { id: 'web', label: 'Análisis web' },
+          ] as const
+        ).map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            className={`range-selector__btn ${originFilter === opt.id ? 'range-selector__btn--active' : ''}`}
+            onClick={() => setOriginFilter(opt.id)}
+            aria-pressed={originFilter === opt.id}
+            data-testid={`origin-filter-${opt.id}`}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
 
       {/* P05-E2: Filtros completos */}
       <div className="history-filters-grid">
@@ -466,7 +504,7 @@ export function HistoryPage() {
         <LoadingState message="Cargando historial…" />
       ) : error ? (
         <ErrorState message={error} onRetry={fetchHistory} />
-      ) : total === 0 ? (
+      ) : total === 0 || visibleItems.length === 0 ? (
         /* P05-E5: Estado vacío */
         <EmptyState
           message="No hay análisis con estos filtros."
@@ -487,13 +525,15 @@ export function HistoryPage() {
         <>
           {/* P05-E3: Contador */}
           <div className="history-summary" data-testid="p05-e3">
-            <span className="results-count">{formatResultCount(total)}</span>
+            <span className="results-count">
+              {formatResultCount(originFilter === 'todos' ? total : visibleItems.length)}
+            </span>
           </div>
 
           {/* P05-T1: Tabla */}
           <DataTable
             columns={columns}
-            data={items}
+            data={visibleItems}
             keyExtractor={(item) => item.id}
             caption="Historial completo de análisis"
           />

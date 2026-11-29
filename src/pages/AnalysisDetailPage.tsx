@@ -357,15 +357,25 @@ export function AnalysisDetailPage() {
       >
         <div className="citizen-action-card__header">
           <h2 className="citizen-action-card__title">¿Qué debo hacer? · {citizenGuidance.title}</h2>
-          <button
-            type="button"
-            className="btn btn--secondary btn--sm"
-            onClick={() => void handleCopySummary()}
-            data-testid="copy-summary-btn"
-          >
-            {copiedSummary ? <CheckIcon size={14} /> : null}
-            <span>{copiedSummary ? '¡Resumen copiado!' : 'Copiar resumen'}</span>
-          </button>
+          <div className="citizen-action-card__actions">
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={() => void handleCopySummary()}
+              data-testid="copy-summary-btn"
+            >
+              {copiedSummary ? <CheckIcon size={14} /> : null}
+              <span>{copiedSummary ? '¡Resumen copiado!' : 'Copiar resumen'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={() => window.print()}
+              data-testid="print-report-btn"
+            >
+              <span>Descargar PDF / Imprimir</span>
+            </button>
+          </div>
         </div>
         <ul className="citizen-action-card__list">
           {citizenGuidance.steps.map((step) => (
