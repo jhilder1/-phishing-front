@@ -5,8 +5,8 @@ import { defineConfig, loadEnv } from 'vite';
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  // Destino del proxy de desarrollo (§2.2: Vite en 5173 con proxy de /api hacia 3001).
-  const proxyTarget = env.DEV_API_PROXY_TARGET || 'http://localhost:3001';
+  // Destino del proxy de desarrollo (§2.2: Vite en 5173 con proxy de /api hacia el backend).
+  const proxyTarget = env.DEV_API_PROXY_TARGET || 'https://phishguard-ai-vos4.onrender.com';
 
   return {
     plugins: [react()],
@@ -22,6 +22,12 @@ export default defineConfig(({ mode }) => {
         '/api': {
           target: proxyTarget,
           changeOrigin: true,
+          secure: true,
+          configure: (proxy) => {
+            proxy.on('proxyReq', (proxyReq) => {
+              proxyReq.removeHeader('origin');
+            });
+          },
         },
       },
     },

@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatAuthLabel,
+  formatBytes,
   formatDateTime,
   formatDayMonth,
   formatDurationSeconds,
+  formatFalsePositiveRate,
   formatNumber,
   formatPercent,
   formatPesoIndicador,
   formatResultCount,
+  getReputacionLabel,
   getRutaLabel,
   getVeredictoLabel,
+  humanizeIndicatorCode,
   truncateText,
 } from './format';
 
@@ -29,8 +34,13 @@ describe('Funciones de formateo (lib/format.ts)', () => {
     expect(formatDurationSeconds(0)).toMatch(/0[.,]0\s*s/);
   });
 
+  it('formatea tamaños en bytes', () => {
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(2048)).toMatch(/2[.,]0\s*KB/);
+    expect(formatBytes(2 * 1024 * 1024)).toMatch(/2[.,]00\s*MB/);
+  });
+
   it('formatea fechas a dd/MM/yyyy HH:mm en zona America/Bogota (§4.3 P04-E6)', () => {
-    // 2026-10-21T17:00:00.000Z es 12:00 en Bogotá (UTC-5)
     const result = formatDateTime('2026-10-21T17:00:00.000Z');
     expect(result).toBe('21/10/2026 12:00');
   });
@@ -60,14 +70,21 @@ describe('Funciones de formateo (lib/format.ts)', () => {
   it('retorna las etiquetas de veredicto requeridas y nunca "Seguro" (§6.1)', () => {
     expect(getVeredictoLabel('malicioso')).toBe('Malicioso');
     expect(getVeredictoLabel('sospechoso')).toBe('Sospechoso');
+    expect(getVeredictoLabel('revision_manual')).toBe('Revisión manual');
     expect(getVeredictoLabel('sin_indicadores')).toBe('Sin indicadores');
     expect(getVeredictoLabel('malicioso')).not.toMatch(/seguro/i);
     expect(getVeredictoLabel('sin_indicadores')).not.toMatch(/seguro/i);
   });
 
-  it('retorna las etiquetas de ruta de análisis (§4.3 P04-E5)', () => {
+  it('retorna las etiquetas de ruta, reputación, auth y tasa FP', () => {
+    expect(getRutaLabel('reglas')).toBe('Resuelto por reglas');
     expect(getRutaLabel('heuristica')).toBe('Resuelto por heurística');
     expect(getRutaLabel('ia')).toBe('Analizado con IA');
+    expect(getReputacionLabel('maliciosa')).toBe('Maliciosa');
+    expect(formatAuthLabel('pass')).toBe('Pass');
+    expect(humanizeIndicatorCode('dominio_externo')).toBe('Dominio externo');
+    expect(formatFalsePositiveRate(null)).toBe('Sin datos');
+    expect(formatFalsePositiveRate(0.25)).toMatch(/25[.,]0\s*%/);
   });
 
   it('formatea pesos de indicador con signo y 2 decimales (§4.3 P04-E8)', () => {

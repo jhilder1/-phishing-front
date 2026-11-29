@@ -1,10 +1,17 @@
 /**
- * Validaciones del formulario de análisis según §4.2 (P03).
- * Los mensajes de error y reglas coinciden literalmente con la especificación.
+ * Validaciones del formulario de análisis según §4.2 (P03) y contrato PhishGuard-AI.
  */
+
+export const MAX_ASUNTO_LEN = 998;
+export const MAX_CUERPO_LEN = 20000;
+export const MAX_CABECERAS_LEN = 10000;
+export const MAX_EML_SIZE_BYTES = 25 * 1024 * 1024;
+export const MAX_SEARCH_QUERY_LEN = 200;
+export const MAX_PAGINA = 10000;
 
 export interface FormErrorsModoPegar {
   remitente?: string;
+  destinatario?: string;
   asunto?: string;
   cuerpo?: string;
   cabeceras?: string;
@@ -12,6 +19,10 @@ export interface FormErrorsModoPegar {
 
 export interface FormErrorsModoMuestra {
   muestra_id?: string;
+}
+
+export interface FormErrorsModoEml {
+  archivo?: string;
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -23,6 +34,8 @@ export const CASOS_MUESTRA_VALIDOS = [
   'boletin-interno',
 ] as const;
 
+export const BACKEND_MUESTRA_IDS = ['ai_agent', 'benign', 'malicious'] as const;
+
 export type MuestraValidaId = (typeof CASOS_MUESTRA_VALIDOS)[number];
 
 export function isEmailValid(email: string): boolean {
@@ -32,6 +45,7 @@ export function isEmailValid(email: string): boolean {
 
 export function validateModoPegar(values: {
   remitente: string;
+  destinatario?: string;
   asunto: string;
   cuerpo: string;
   cabeceras?: string;
@@ -47,18 +61,23 @@ export function validateModoPegar(values: {
     errors.remitente = 'Ingrese un correo válido, por ejemplo nombre@dominio.com.';
   }
 
+  const destinatarioTrim = values.destinatario?.trim() ?? '';
+  if (destinatarioTrim && !isEmailValid(destinatarioTrim)) {
+    errors.destinatario = 'Ingrese un correo de destinatario válido.';
+  }
+
   const asuntoTrim = values.asunto?.trim() ?? '';
-  if (!asuntoTrim || asuntoTrim.length < 1 || asuntoTrim.length > 300) {
-    errors.asunto = 'El asunto es obligatorio (máx. 300 caracteres).';
+  if (!asuntoTrim || asuntoTrim.length < 1 || asuntoTrim.length > MAX_ASUNTO_LEN) {
+    errors.asunto = `El asunto es obligatorio (máx. ${MAX_ASUNTO_LEN} caracteres).`;
   }
 
   const cuerpo = values.cuerpo ?? '';
-  if (!cuerpo.trim() || cuerpo.length < 1 || cuerpo.length > 20000) {
+  if (!cuerpo.trim() || cuerpo.length < 1 || cuerpo.length > MAX_CUERPO_LEN) {
     errors.cuerpo = 'El cuerpo es obligatorio (máx. 20 000 caracteres).';
   }
 
   const cabeceras = values.cabeceras ?? '';
-  if (cabeceras.length > 10000) {
+  if (cabeceras.length > MAX_CABECERAS_LEN) {
     errors.cabeceras = 'Las cabeceras superan 10 000 caracteres.';
   }
 
@@ -72,13 +91,45 @@ export function validateModoPegar(values: {
   };
 }
 
-export function validateModoMuestra(muestraId: string): {
+export function validateModoMuestra(
+  muestraId: string,
+  availableIds?: string[],
+): {
   isValid: boolean;
   errors: FormErrorsModoMuestra;
 } {
   const errors: FormErrorsModoMuestra = {};
-  if (!CASOS_MUESTRA_VALIDOS.includes(muestraId as MuestraValidaId)) {
+  const trimmed = muestraId?.trim() ?? '';
+
+  const isAllowed = availableIds
+    ? availableIds.includes(trimmed)
+    : (CASOS_MUESTRA_VALIDOS as readonly string[]).includes(trimmed) ||
+      (BACKEND_MUESTRA_IDS as readonly string[]).includes(trimmed);
+
+  if (!trimmed || !isAllowed) {
     errors.muestra_id = 'Seleccione un caso de ejemplo válido.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function validateModoEml(file: File | null): {
+  isValid: boolean;
+  errors: FormErrorsModoEml;
+} {
+  const errors: FormErrorsModoEml = {};
+
+  if (!file) {
+    errors.archivo = 'Seleccione un archivo .eml para analizar.';
+  } else if (!file.name.toLowerCase().endsWith('.eml')) {
+    errors.archivo = 'El archivo debe tener extensión .eml.';
+  } else if (file.size <= 0) {
+    errors.archivo = 'El archivo .eml está vacío.';
+  } else if (file.size > MAX_EML_SIZE_BYTES) {
+    errors.archivo = 'El archivo .eml supera el límite máximo de 25 MB.';
   }
 
   return {

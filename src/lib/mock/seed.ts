@@ -100,6 +100,7 @@ export function generateSeedAnalyses(baseDate: Date = new Date()): Analisis[] {
       },
       resultado: {
         score,
+        score_genetico: veredicto === 'sin_indicadores' ? score : Math.min(100, score + 4),
         ruta,
         es_phishing: veredicto === 'malicioso',
         veredicto,
@@ -119,7 +120,44 @@ export function generateSeedAnalyses(baseDate: Date = new Date()): Analisis[] {
               ? 'Puntuación intermedia debido a discrepancias en el remitente y lenguaje de insistencia moderado.'
               : 'Todos los parámetros evaluados se encuentran dentro de los rangos de normalidad esperados.',
         indicadores,
+        banderas:
+          veredicto === 'malicioso'
+            ? [
+                {
+                  codigo: 'AUTH_FAIL',
+                  severidad: 'alto',
+                  puntos: 20,
+                  detalle: 'SPF/DMARC no alineado con dominio remitente.',
+                },
+              ]
+            : [],
+        reglas_aplicadas: [],
+        verificaciones_incompletas: [],
+        autenticacion: {
+          spf: veredicto === 'malicioso' ? 'fail' : 'pass',
+          dkim: veredicto === 'sin_indicadores' ? 'pass' : 'none',
+          dmarc: veredicto === 'malicioso' ? 'fail' : 'pass',
+        },
+        urls:
+          veredicto === 'malicioso'
+            ? [
+                {
+                  url: `https://verificacion-seguridad-${i % 5}.example/login`,
+                  reputacion: 'maliciosa',
+                  detalle_vt: { malicious: 6, suspicious: 2, harmless: 45 },
+                },
+              ]
+            : [],
+        adjuntos: [],
+        version_pesos: 'v1',
+        version_modelo: 'demo-v1',
+        ticket: null,
       },
+      accion: {
+        ejecutada: null,
+        simulada: true,
+      },
+      retroalimentacion: null,
     });
   }
 

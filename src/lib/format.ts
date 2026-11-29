@@ -1,5 +1,5 @@
 import { config } from './config';
-import type { RutaAnalisis, Veredicto } from './types';
+import type { Reputacion, RutaAnalisis, Veredicto } from './types';
 
 /**
  * Formatea un número según la configuración regional es-CO (§4.1 P02-K1).
@@ -31,6 +31,26 @@ export function formatDurationSeconds(ms: number): string {
     maximumFractionDigits: 1,
   }).format(seconds);
   return `${formatted} s`;
+}
+
+/**
+ * Formatea un tamaño en bytes a B, KB o MB legible.
+ */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) {
+    const kb = new Intl.NumberFormat(config.locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    }).format(bytes / 1024);
+    return `${kb} KB`;
+  }
+  const mb = new Intl.NumberFormat(config.locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(bytes / (1024 * 1024));
+  return `${mb} MB`;
 }
 
 /**
@@ -104,6 +124,8 @@ export function getVeredictoLabel(veredicto: Veredicto): string {
       return 'Malicioso';
     case 'sospechoso':
       return 'Sospechoso';
+    case 'revision_manual':
+      return 'Revisión manual';
     case 'sin_indicadores':
       return 'Sin indicadores';
     default:
@@ -112,10 +134,81 @@ export function getVeredictoLabel(veredicto: Veredicto): string {
 }
 
 /**
- * Retorna el texto para la ruta de análisis (§4.3 P04-E5).
+ * Retorna el texto para la ruta de análisis (§4.3 P04-E5 + ruta `reglas`).
  */
 export function getRutaLabel(ruta: RutaAnalisis): string {
-  return ruta === 'heuristica' ? 'Resuelto por heurística' : 'Analizado con IA';
+  switch (ruta) {
+    case 'reglas':
+      return 'Resuelto por reglas';
+    case 'heuristica':
+      return 'Resuelto por heurística';
+    case 'ia':
+    default:
+      return 'Analizado con IA';
+  }
+}
+
+/**
+ * Retorna una etiqueta humana para la reputación de URL o adjunto.
+ */
+export function getReputacionLabel(reputacion: Reputacion): string {
+  switch (reputacion) {
+    case 'maliciosa':
+      return 'Maliciosa';
+    case 'sospechosa':
+      return 'Sospechosa';
+    case 'limpia':
+      return 'Limpia';
+    case 'desconocida':
+    default:
+      return 'Desconocida';
+  }
+}
+
+/**
+ * Formatea el resultado de autenticación SPF/DKIM/DMARC.
+ */
+export function formatAuthLabel(value: string): string {
+  const normalized = (value || 'desconocido').toLowerCase();
+  switch (normalized) {
+    case 'pass':
+      return 'Pass';
+    case 'fail':
+      return 'Fail';
+    case 'softfail':
+      return 'Softfail';
+    case 'neutral':
+      return 'Neutral';
+    case 'none':
+      return 'None';
+    case 'permerror':
+      return 'Permerror';
+    case 'temperror':
+      return 'Temperror';
+    case 'desconocido':
+    default:
+      return 'Desconocido';
+  }
+}
+
+/**
+ * Convierte un código de indicador snake_case a una etiqueta legible cuando falta descripción.
+ */
+export function humanizeIndicatorCode(code: string): string {
+  const cleaned = code.replace(/_+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+/**
+ * Formatea la tasa de falsos positivos (puede venir 0-1 o 0-100, o null).
+ */
+export function formatFalsePositiveRate(rate: number | null | undefined): string {
+  if (rate === null || rate === undefined || Number.isNaN(rate)) {
+    return 'Sin datos';
+  }
+  const pct = rate <= 1 && rate > 0 ? rate * 100 : rate;
+  return formatPercent(pct);
 }
 
 /**

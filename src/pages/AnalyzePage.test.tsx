@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as api from '@/lib/api';
 import { routerFuture } from '@/lib/router';
 import { AnalyzePage } from './AnalyzePage';
 
@@ -15,8 +16,12 @@ function renderAnalyzePage(initialEntries = ['/analizar']) {
   );
 }
 
-describe('P03 · Analizar correo (§4.2)', () => {
-  it('AC-ANAL-01: muestra las 2 pestañas y conserva lo digitado al cambiar entre ellas', async () => {
+describe('P03 · Analizar correo (§4.2 + modo .eml y muestras dinámicas)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('AC-ANAL-01: muestra las 3 pestañas y conserva lo digitado al cambiar entre ellas', async () => {
     renderAnalyzePage();
 
     expect(
@@ -24,7 +29,7 @@ describe('P03 · Analizar correo (§4.2)', () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Pegue el contenido del correo o elija un caso de ejemplo. El análisis tarda hasta 60 segundos.',
+        'Pegue el contenido del correo, suba un archivo .eml o elija un caso de ejemplo. El análisis tarda hasta 60 segundos.',
       ),
     ).toBeInTheDocument();
 
@@ -36,9 +41,11 @@ describe('P03 · Analizar correo (§4.2)', () => {
     ).toBeInTheDocument();
 
     const tabPegar = screen.getByRole('tab', { name: 'Pegar contenido' });
+    const tabEml = screen.getByRole('tab', { name: 'Subir archivo .eml' });
     const tabMuestra = screen.getByRole('tab', { name: 'Caso de ejemplo' });
 
     expect(tabPegar).toBeInTheDocument();
+    expect(tabEml).toBeInTheDocument();
     expect(tabMuestra).toBeInTheDocument();
 
     // Escribir en modo pegar
@@ -104,6 +111,54 @@ describe('P03 · Analizar correo (§4.2)', () => {
     expect(screen.getByText(/Analizando… \d+ s/)).toBeInTheDocument();
 
     // Debe redirigir exitosamente
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('detail-page')).toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it('permite seleccionar muestras dinámicas con IDs del backend (malicious, benign, ai_agent)', async () => {
+    vi.spyOn(api, 'getSamples').mockResolvedValueOnce([
+      {
+        id: 'malicious',
+        titulo: 'Verify access',
+        descripcion: 'Phishing con enlace HTTP',
+        remitente: 'attacker@evil.com',
+        asunto: 'Verify access',
+        cuerpo: 'Click here: http://phish.com/login',
+      },
+    ]);
+
+    renderAnalyzePage();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Caso de ejemplo' }));
+
+    expect(await screen.findByText('Phishing con enlace HTTP')).toBeInTheDocument();
+    expect(screen.getByTestId('p03-e5')).not.toBeDisabled();
+  });
+
+  it('permite subir y analizar un archivo .eml', async () => {
+    renderAnalyzePage();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Subir archivo .eml' }));
+
+    const fileInput = screen.getByTestId('eml-file-input');
+    const emlFile = new File(
+      ['From: alerta@banco.com\nSubject: Urgente verifique clave\n\nTexto del correo'],
+      'phish.eml',
+      { type: 'message/rfc822' },
+    );
+
+    fireEvent.change(fileInput, { target: { files: [emlFile] } });
+
+    expect(screen.getByTestId('eml-file-card')).toHaveTextContent('phish.eml');
+
+    const btnAnalizar = screen.getByTestId('p03-e5');
+    expect(btnAnalizar).not.toBeDisabled();
+    fireEvent.click(btnAnalizar);
+
     await waitFor(
       () => {
         expect(screen.getByTestId('detail-page')).toBeInTheDocument();

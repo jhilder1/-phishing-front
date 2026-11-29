@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/lib/api';
 import { routerFuture } from '@/lib/router';
 import { DashboardPage } from './DashboardPage';
@@ -13,7 +13,11 @@ function renderDashboard() {
   );
 }
 
-describe('P02 · Tablero (§4.1)', () => {
+describe('P02 · Tablero (§4.1 + rango 7d/30d/90d e integraciones)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('AC-DASH-01 y AC-DASH-02: muestra los 4 KPI con etiquetas exactas y valores de siembra', async () => {
     renderDashboard();
 
@@ -40,6 +44,23 @@ describe('P02 · Tablero (§4.1)', () => {
     expect(screen.getByText(/30[.,]0\s*%\s*del total/)).toBeInTheDocument();
     expect(screen.getByText(/60[.,]0\s*%/)).toBeInTheDocument();
     expect(screen.getByText('Ahorro de llamadas al modelo')).toBeInTheDocument();
+
+    // Panel de integraciones y métricas extendidas
+    expect(screen.getByTestId('soc-mini-metrics')).toBeInTheDocument();
+    expect(screen.getByTestId('integrations-panel')).toBeInTheDocument();
+  });
+
+  it('permite cambiar el rango de métricas a 7d y 90d', async () => {
+    const metricsSpy = vi.spyOn(api, 'getMetricsSummary');
+    renderDashboard();
+
+    await screen.findByRole('heading', { level: 2, name: 'Correos analizados' });
+
+    fireEvent.click(screen.getByTestId('range-7d'));
+    await waitFor(() => {
+      expect(metricsSpy).toHaveBeenCalledWith('7d');
+      expect(screen.getByText('Últimos 7 días')).toBeInTheDocument();
+    });
   });
 
   it('AC-DASH-04: muestra los 10 análisis más recientes y cada fila enlaza al detalle', async () => {

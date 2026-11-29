@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/lib/api';
 import { ApiError } from '@/lib/errors';
 import { routerFuture } from '@/lib/router';
@@ -22,6 +22,7 @@ const MOCK_ANALISIS_MALICIOSO: Analisis = {
   },
   resultado: {
     score: 82,
+    score_genetico: 86,
     ruta: 'ia',
     es_phishing: true,
     veredicto: 'malicioso',
@@ -33,7 +34,31 @@ const MOCK_ANALISIS_MALICIOSO: Analisis = {
       { codigo: 'urgencia', descripcion: 'Sentido de urgencia injustificado', peso: 1.25 },
       { codigo: 'dominio_externo', descripcion: 'Dominio remitente externo', peso: -0.5 },
     ],
+    banderas: [
+      {
+        codigo: 'URL_HTTP_SIN_CIFRADO',
+        severidad: 'urls',
+        puntos: 5,
+        detalle: 'Enlace sin TLS',
+      },
+    ],
+    reglas_aplicadas: ['R2'],
+    verificaciones_incompletas: [],
+    autenticacion: { spf: 'fail', dkim: 'none', dmarc: 'fail' },
+    urls: [
+      {
+        url: 'http://phish.com/login',
+        reputacion: 'maliciosa',
+        detalle_vt: { malicious: 5, suspicious: 1 },
+      },
+    ],
+    adjuntos: [],
+    version_pesos: 'v1',
+    version_modelo: 'clasificador_v1',
+    ticket: null,
   },
+  accion: { ejecutada: null, simulada: true },
+  retroalimentacion: null,
 };
 
 function renderDetail(id = VALID_ID) {
@@ -41,13 +66,18 @@ function renderDetail(id = VALID_ID) {
     <MemoryRouter initialEntries={[`/analisis/${id}`]} future={routerFuture}>
       <Routes>
         <Route path="/analisis/:id" element={<AnalysisDetailPage />} />
+        <Route path="/historial" element={<div data-testid="history-page">Historial</div>} />
         <Route path="*" element={<div>Página no encontrada</div>} />
       </Routes>
     </MemoryRouter>,
   );
 }
 
-describe('P04 · Detalle de análisis (§4.3)', () => {
+describe('P04 · Detalle de análisis (§4.3 + forense, feedback y borrado)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('AC-DET-01: muestra los elementos P04-E1 a P04-E12 con los textos exactos', async () => {
     vi.spyOn(api, 'getAnalysis').mockResolvedValueOnce(MOCK_ANALISIS_MALICIOSO);
     renderDetail();
@@ -116,6 +146,52 @@ describe('P04 · Detalle de análisis (§4.3)', () => {
     );
   });
 
+  it('acepta IDs del backend (api_* y Gmail 16 hex) y muestra autenticación, banderas y URLs seguras sin <a>', async () => {
+    vi.spyOn(api, 'getAnalysis').mockResolvedValueOnce({
+      ...MOCK_ANALISIS_MALICIOSO,
+      id: 'api_7617204745',
+    });
+    renderDetail('api_7617204745');
+
+    expect(await screen.findByTestId('auth-section')).toHaveTextContent('Fail');
+    expect(screen.getByTestId('flags-section')).toHaveTextContent('URL_HTTP_SIN_CIFRADO');
+
+    const urlsSection = screen.getByTestId('urls-section');
+    expect(urlsSection).toHaveTextContent('http://phish.com/login');
+    expect(urlsSection.querySelector('a')).toBeNull();
+  });
+
+  it('permite enviar retroalimentación (PATCH) y eliminar el análisis (DELETE)', async () => {
+    vi.spyOn(api, 'getAnalysis').mockResolvedValueOnce({
+      ...MOCK_ANALISIS_MALICIOSO,
+      id: '1a1e584acb0521ef',
+    });
+    const feedbackSpy = vi.spyOn(api, 'submitFeedback').mockResolvedValueOnce({
+      ...MOCK_ANALISIS_MALICIOSO,
+      id: '1a1e584acb0521ef',
+      retroalimentacion: 'falso_positivo',
+    });
+    const deleteSpy = vi.spyOn(api, 'deleteAnalysis').mockResolvedValueOnce(undefined);
+
+    renderDetail('1a1e584acb0521ef');
+
+    const fpBtn = await screen.findByTestId('feedback-falso-positivo');
+    fireEvent.click(fpBtn);
+
+    await waitFor(() => {
+      expect(feedbackSpy).toHaveBeenCalledWith('1a1e584acb0521ef', 'falso_positivo');
+      expect(screen.getByTestId('action-notice')).toHaveTextContent(/falso positivo/i);
+    });
+
+    fireEvent.click(screen.getByTestId('delete-analysis-btn'));
+    fireEvent.click(screen.getByTestId('confirm-delete-btn'));
+
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith('1a1e584acb0521ef');
+      expect(screen.getByTestId('history-page')).toBeInTheDocument();
+    });
+  });
+
   it('AC-DET-04: texto con <script>alert(1)</script> se renderiza literal y no se ejecuta', async () => {
     const maliciousScript = '<script>alert(1)</script>';
     const xssAnalisis: Analisis = {
@@ -138,7 +214,7 @@ describe('P04 · Detalle de análisis (§4.3)', () => {
     expect(screen.getByText(`Resumen con ${maliciousScript}`)).toBeInTheDocument();
   });
 
-  it('AC-DET-05: un id inválido (no 24 hex) muestra G01 directamente sin llamar a la API', () => {
+  it('AC-DET-05: un id inválido muestra G01 directamente sin llamar a la API', () => {
     const apiSpy = vi.spyOn(api, 'getAnalysis');
     renderDetail('id-invalido-123');
 

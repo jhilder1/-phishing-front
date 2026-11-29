@@ -6,6 +6,7 @@ coverage
 .env.*
 !.env.example
 !.env.mock
+!.env.production
 .DS_Store
 .vscode/*
 !.vscode/extensions.json

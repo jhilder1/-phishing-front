@@ -1,27 +1,47 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
-import { RefreshIcon, ShieldIcon, SpinnerIcon, WarningIcon } from '@/components/Icons';
-import { TabPanel, Tabs } from '@/lib/../components/Tabs';
+import {
+  MailIcon,
+  RefreshIcon,
+  ShieldIcon,
+  SpinnerIcon,
+  UploadIcon,
+  WarningIcon,
+} from '@/components/Icons';
+import { TabPanel, Tabs } from '@/components/Tabs';
 import { createAnalysis, getSamples } from '@/lib/api';
 import { getAnalizarErrorMessage } from '@/lib/errors';
+import { formatBytes } from '@/lib/format';
 import { routes } from '@/lib/routes';
 import type { MuestraCaso } from '@/lib/types';
 import {
-  CASOS_MUESTRA_VALIDOS,
+  MAX_ASUNTO_LEN,
+  MAX_CABECERAS_LEN,
+  MAX_CUERPO_LEN,
+  validateModoEml,
   validateModoMuestra,
   validateModoPegar,
+  type FormErrorsModoEml,
   type FormErrorsModoPegar,
 } from '@/lib/validation';
 
-type TabMode = 'pegar' | 'muestra';
+type TabMode = 'pegar' | 'eml' | 'muestra';
 
 const TABS = [
   { id: 'pegar', label: 'Pegar contenido' },
+  { id: 'eml', label: 'Subir archivo .eml' },
   { id: 'muestra', label: 'Caso de ejemplo' },
 ];
 
 /**
- * P03 · Analizar correo (§4.2).
+ * P03 · Analizar correo (§4.2 + modo archivo .eml y dry_run).
  */
 export function AnalyzePage() {
   const navigate = useNavigate();
@@ -31,16 +51,26 @@ export function AnalyzePage() {
 
   // Formulario Modo Pegar
   const [remitente, setRemitente] = useState('');
+  const [destinatario, setDestinatario] = useState('');
   const [asunto, setAsunto] = useState('');
   const [cuerpo, setCuerpo] = useState('');
   const [cabeceras, setCabeceras] = useState('');
   const [pegarErrors, setPegarErrors] = useState<FormErrorsModoPegar>({});
   const [pegarTouched, setPegarTouched] = useState(false);
 
+  // Formulario Modo EML
+  const [emlFile, setEmlFile] = useState<File | null>(null);
+  const [emlErrors, setEmlErrors] = useState<FormErrorsModoEml>({});
+  const [emlTouched, setEmlTouched] = useState(false);
+  const [isDraggingEml, setIsDraggingEml] = useState(false);
+
   // Formulario Modo Muestra
   const [samples, setSamples] = useState<MuestraCaso[]>([]);
-  const [selectedSampleId, setSelectedSampleId] = useState<string>('phishing-credenciales');
+  const [selectedSampleId, setSelectedSampleId] = useState<string>('');
   const [samplesError, setSamplesError] = useState<string | null>(null);
+
+  // Control dry_run (por defecto true según contrato)
+  const [dryRun, setDryRun] = useState(true);
 
   // Estado de envío / progreso (§4.2 P03-E6)
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -52,9 +82,11 @@ export function AnalyzePage() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const timerRef = useRef<number | null>(null);
   const remitenteInputRef = useRef<HTMLInputElement>(null);
+  const destinatarioInputRef = useRef<HTMLInputElement>(null);
   const asuntoInputRef = useRef<HTMLInputElement>(null);
   const cuerpoTextareaRef = useRef<HTMLTextAreaElement>(null);
   const cabecerasTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const emlInputRef = useRef<HTMLInputElement>(null);
 
   // Cargar casos de ejemplo
   useEffect(() => {
@@ -64,6 +96,7 @@ export function AnalyzePage() {
         if (!isMounted) return;
         if (Array.isArray(data) && data.length > 0) {
           setSamples(data);
+          setSelectedSampleId((prev) => (data.some((s) => s.id === prev) ? prev : data[0]!.id));
           setSamplesError(null);
         } else {
           setSamples([]);
@@ -81,18 +114,26 @@ export function AnalyzePage() {
     };
   }, []);
 
-  // Validación en vivo de Modo Pegar
+  const safeSamples = Array.isArray(samples) ? samples : [];
+  const availableSampleIds = safeSamples.length > 0 ? safeSamples.map((s) => s.id) : undefined;
+
+  // Validación en vivo de Modo Pegar y EML
   const validationResult = validateModoPegar({
     remitente,
+    destinatario,
     asunto,
     cuerpo,
     cabeceras,
   });
 
+  const emlValidationResult = validateModoEml(emlFile);
+
   const isFormValid =
     activeTab === 'pegar'
       ? validationResult.isValid
-      : validateModoMuestra(selectedSampleId).isValid;
+      : activeTab === 'eml'
+        ? emlValidationResult.isValid
+        : validateModoMuestra(selectedSampleId, availableSampleIds).isValid;
 
   const handleBlurField = () => {
     setPegarTouched(true);
@@ -102,6 +143,26 @@ export function AnalyzePage() {
   const handleTabChange = (tabId: string) => {
     setActiveTab(tabId as TabMode);
     setApiError(null);
+  };
+
+  const handleSelectEmlFile = (file: File | null) => {
+    setEmlFile(file);
+    setEmlTouched(true);
+    setEmlErrors(validateModoEml(file).errors);
+    setApiError(null);
+  };
+
+  const handleEmlInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    handleSelectEmlFile(file);
+  };
+
+  const handleEmlDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingEml(false);
+    if (isSubmitting) return;
+    const file = e.dataTransfer.files?.[0] ?? null;
+    handleSelectEmlFile(file);
   };
 
   const handleCancel = () => {
@@ -115,15 +176,23 @@ export function AnalyzePage() {
     setCanRetry(false);
 
     if (activeTab === 'pegar') {
-      const check = validateModoPegar({ remitente, asunto, cuerpo, cabeceras });
+      const check = validateModoPegar({ remitente, destinatario, asunto, cuerpo, cabeceras });
       if (!check.isValid) {
         setPegarErrors(check.errors);
         setPegarTouched(true);
         // Foco al primer campo con error (§4.2)
         if (check.firstErrorField === 'remitente') remitenteInputRef.current?.focus();
+        else if (check.firstErrorField === 'destinatario') destinatarioInputRef.current?.focus();
         else if (check.firstErrorField === 'asunto') asuntoInputRef.current?.focus();
         else if (check.firstErrorField === 'cuerpo') cuerpoTextareaRef.current?.focus();
         else if (check.firstErrorField === 'cabeceras') cabecerasTextareaRef.current?.focus();
+        return;
+      }
+    } else if (activeTab === 'eml') {
+      const emlCheck = validateModoEml(emlFile);
+      if (!emlCheck.isValid) {
+        setEmlErrors(emlCheck.errors);
+        setEmlTouched(true);
         return;
       }
     }
@@ -148,9 +217,20 @@ export function AnalyzePage() {
           {
             modo: 'pegar',
             remitente: remitente.trim(),
+            destinatario: destinatario.trim() || undefined,
             asunto: asunto.trim(),
             cuerpo: cuerpo.trim(),
             cabeceras: cabeceras.trim() || undefined,
+            dry_run: dryRun,
+          },
+          controller.signal,
+        );
+      } else if (activeTab === 'eml' && emlFile) {
+        result = await createAnalysis(
+          {
+            modo: 'eml',
+            archivo: emlFile,
+            dry_run: dryRun,
           },
           controller.signal,
         );
@@ -159,6 +239,7 @@ export function AnalyzePage() {
           {
             modo: 'muestra',
             muestra_id: selectedSampleId,
+            dry_run: dryRun,
           },
           controller.signal,
         );
@@ -194,13 +275,7 @@ export function AnalyzePage() {
     }
   };
 
-  const safeSamples = Array.isArray(samples) ? samples : [];
-
-  const selectedSample =
-    safeSamples.find((s) => s.id === selectedSampleId) ??
-    ((CASOS_MUESTRA_VALIDOS as readonly string[]).includes(selectedSampleId)
-      ? safeSamples[0]
-      : undefined);
+  const selectedSample = safeSamples.find((s) => s.id === selectedSampleId) ?? safeSamples[0];
 
   return (
     <section className="analyze-page">
@@ -209,8 +284,8 @@ export function AnalyzePage() {
         <h1>Analizar un correo</h1>
         {/* P03-E2 */}
         <p className="page-subtitle">
-          Pegue el contenido del correo o elija un caso de ejemplo. El análisis tarda hasta 60
-          segundos.
+          Pegue el contenido del correo, suba un archivo .eml o elija un caso de ejemplo. El
+          análisis tarda hasta 60 segundos.
         </p>
       </header>
 
@@ -226,30 +301,57 @@ export function AnalyzePage() {
       <form onSubmit={handleSubmit} noValidate>
         {/* Modo A: Pegar contenido */}
         <TabPanel id="pegar" activeId={activeTab}>
-          <div className="form-group">
-            <label htmlFor="remitente-input" className="form-label">
-              Remitente <span aria-hidden="true">*</span>
-            </label>
-            <input
-              ref={remitenteInputRef}
-              id="remitente-input"
-              type="email"
-              maxLength={254}
-              value={remitente}
-              disabled={isSubmitting}
-              onChange={(e) => setRemitente(e.target.value)}
-              onBlur={handleBlurField}
-              placeholder="nombre@dominio.com"
-              className={`form-input ${pegarTouched && pegarErrors.remitente ? 'form-input--error' : ''}`}
-              aria-describedby={pegarErrors.remitente ? 'remitente-error' : undefined}
-              aria-invalid={!!pegarErrors.remitente}
-              required
-            />
-            {pegarTouched && pegarErrors.remitente && (
-              <p id="remitente-error" className="form-error" role="alert">
-                {pegarErrors.remitente}
-              </p>
-            )}
+          <div className="form-row-2col">
+            <div className="form-group">
+              <label htmlFor="remitente-input" className="form-label">
+                Remitente <span aria-hidden="true">*</span>
+              </label>
+              <input
+                ref={remitenteInputRef}
+                id="remitente-input"
+                type="email"
+                maxLength={254}
+                value={remitente}
+                disabled={isSubmitting}
+                onChange={(e) => setRemitente(e.target.value)}
+                onBlur={handleBlurField}
+                placeholder="nombre@dominio.com"
+                className={`form-input ${pegarTouched && pegarErrors.remitente ? 'form-input--error' : ''}`}
+                aria-describedby={pegarErrors.remitente ? 'remitente-error' : undefined}
+                aria-invalid={!!pegarErrors.remitente}
+                required
+              />
+              {pegarTouched && pegarErrors.remitente && (
+                <p id="remitente-error" className="form-error" role="alert">
+                  {pegarErrors.remitente}
+                </p>
+              )}
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="destinatario-input" className="form-label">
+                Destinatario (opcional)
+              </label>
+              <input
+                ref={destinatarioInputRef}
+                id="destinatario-input"
+                type="email"
+                maxLength={254}
+                value={destinatario}
+                disabled={isSubmitting}
+                onChange={(e) => setDestinatario(e.target.value)}
+                onBlur={handleBlurField}
+                placeholder="usuario@empresa.com"
+                className={`form-input ${pegarTouched && pegarErrors.destinatario ? 'form-input--error' : ''}`}
+                aria-describedby={pegarErrors.destinatario ? 'destinatario-error' : undefined}
+                aria-invalid={!!pegarErrors.destinatario}
+              />
+              {pegarTouched && pegarErrors.destinatario && (
+                <p id="destinatario-error" className="form-error" role="alert">
+                  {pegarErrors.destinatario}
+                </p>
+              )}
+            </div>
           </div>
 
           <div className="form-group">
@@ -260,7 +362,7 @@ export function AnalyzePage() {
               ref={asuntoInputRef}
               id="asunto-input"
               type="text"
-              maxLength={300}
+              maxLength={MAX_ASUNTO_LEN}
               value={asunto}
               disabled={isSubmitting}
               onChange={(e) => setAsunto(e.target.value)}
@@ -286,7 +388,7 @@ export function AnalyzePage() {
               ref={cuerpoTextareaRef}
               id="cuerpo-input"
               rows={8}
-              maxLength={20000}
+              maxLength={MAX_CUERPO_LEN}
               value={cuerpo}
               disabled={isSubmitting}
               onChange={(e) => setCuerpo(e.target.value)}
@@ -315,7 +417,7 @@ export function AnalyzePage() {
               ref={cabecerasTextareaRef}
               id="cabeceras-input"
               rows={4}
-              maxLength={10000}
+              maxLength={MAX_CABECERAS_LEN}
               value={cabeceras}
               disabled={isSubmitting}
               onChange={(e) => setCabeceras(e.target.value)}
@@ -331,7 +433,73 @@ export function AnalyzePage() {
           </div>
         </TabPanel>
 
-        {/* Modo B: Caso de ejemplo */}
+        {/* Modo B: Subir archivo .eml */}
+        <TabPanel id="eml" activeId={activeTab}>
+          <div
+            className={`eml-dropzone ${isDraggingEml ? 'eml-dropzone--active' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingEml(true);
+            }}
+            onDragLeave={() => setIsDraggingEml(false)}
+            onDrop={handleEmlDrop}
+            data-testid="eml-dropzone"
+          >
+            <UploadIcon size={28} className="eml-dropzone__icon" />
+            <p className="eml-dropzone__title">
+              Arrastre un archivo <code>.eml</code> aquí o selecciónelo desde su equipo
+            </p>
+            <p className="eml-dropzone__hint">
+              Debe contener cabeceras From/Subject válidas · Tamaño máximo: 25 MB
+            </p>
+            <label htmlFor="eml-file-input" className="btn btn--secondary btn--sm">
+              Seleccionar archivo .eml
+            </label>
+            <input
+              ref={emlInputRef}
+              id="eml-file-input"
+              type="file"
+              accept=".eml,message/rfc822"
+              disabled={isSubmitting}
+              onChange={handleEmlInputChange}
+              className="sr-only-input"
+              data-testid="eml-file-input"
+            />
+          </div>
+
+          {emlFile && (
+            <div className="eml-file-card" data-testid="eml-file-card">
+              <div className="eml-file-card__info">
+                <MailIcon size={18} />
+                <div>
+                  <strong>{emlFile.name}</strong>
+                  <span className="eml-file-card__size">{formatBytes(emlFile.size)}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={isSubmitting}
+                onClick={() => {
+                  setEmlFile(null);
+                  setEmlErrors({});
+                  setEmlTouched(false);
+                  if (emlInputRef.current) emlInputRef.current.value = '';
+                }}
+              >
+                Quitar
+              </button>
+            </div>
+          )}
+
+          {emlTouched && emlErrors.archivo && (
+            <p className="form-error" role="alert" data-testid="eml-error">
+              {emlErrors.archivo}
+            </p>
+          )}
+        </TabPanel>
+
+        {/* Modo C: Caso de ejemplo */}
         <TabPanel id="muestra" activeId={activeTab}>
           {samplesError && (
             <div
@@ -395,7 +563,8 @@ export function AnalyzePage() {
             <div className="sample-preview" data-testid="sample-preview">
               <h3 className="sample-preview__title">Vista previa del caso</h3>
               <div className="sample-preview__row">
-                <strong>Remitente:</strong> <span>{selectedSample.remitente}</span>
+                <strong>Remitente:</strong>{' '}
+                <span>{selectedSample.remitente || 'No especificado'}</span>
               </div>
               <div className="sample-preview__row">
                 <strong>Asunto:</strong> <span>{selectedSample.asunto}</span>
@@ -407,6 +576,23 @@ export function AnalyzePage() {
             </div>
           )}
         </TabPanel>
+
+        {/* Opción compartida dry_run */}
+        <div className="dry-run-toggle">
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={dryRun}
+              disabled={isSubmitting}
+              onChange={(e) => setDryRun(e.target.checked)}
+              data-testid="dry-run-checkbox"
+            />
+            <span>Modo simulación (dry-run)</span>
+          </label>
+          <span className="dry-run-toggle__hint">
+            No ejecuta acciones reales en Gmail ni Jira durante el análisis.
+          </span>
+        </div>
 
         {/* Mensaje de error en línea sin perder lo digitado (§4.2) */}
         {apiError && (
@@ -464,7 +650,7 @@ export function AnalyzePage() {
 
                 <div className="cyber-scanner-card__footer">
                   <span className="cyber-scanner-security-note">
-                    🔒 Protección activa · Cero persistencia de credenciales
+                    Protección activa · Cero persistencia de credenciales
                   </span>
                   <button
                     type="button"

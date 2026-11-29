@@ -1,6 +1,6 @@
 import { getVeredictoLabel } from '@/lib/format';
 import type { Veredicto } from '@/lib/types';
-import { CheckIcon, ShieldIcon, WarningIcon } from './Icons';
+import { CheckIcon, EyeIcon, ShieldIcon, WarningIcon } from './Icons';
 
 interface VerdictBadgeProps {
   veredicto: Veredicto;
@@ -24,6 +24,9 @@ export function VerdictBadge({ veredicto, size = 'md', className = '' }: Verdict
   } else if (veredicto === 'sospechoso') {
     IconComponent = WarningIcon;
     modifierClass = 'verdict-badge--suspicious';
+  } else if (veredicto === 'revision_manual') {
+    IconComponent = EyeIcon;
+    modifierClass = 'verdict-badge--review';
   }
 
   const iconSize = size === 'lg' ? 22 : size === 'sm' ? 14 : 16;

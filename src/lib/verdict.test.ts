@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calcularVeredicto, normalizarSeveridad } from './verdict';
+import { calcularVeredicto, normalizarSeveridad, toApiSeveridad } from './verdict';
 
 describe('Veredicto y severidad (§6.1, AC-TEST-02)', () => {
   it('AC-TEST-02: calcula veredicto malicioso si es_phishing = true independientemente del score', () => {
@@ -11,11 +11,8 @@ describe('Veredicto y severidad (§6.1, AC-TEST-02)', () => {
   });
 
   it('AC-TEST-02: evalúa el límite inferior 29 (sin_indicadores) vs 30 (sospechoso)', () => {
-    // Límite 29
     expect(calcularVeredicto(false, 29)).toBe('sin_indicadores');
     expect(calcularVeredicto(false, 0)).toBe('sin_indicadores');
-
-    // Límite exacto 30
     expect(calcularVeredicto(false, 30)).toBe('sospechoso');
     expect(calcularVeredicto(false, 31)).toBe('sospechoso');
   });
@@ -27,11 +24,13 @@ describe('Veredicto y severidad (§6.1, AC-TEST-02)', () => {
     expect(calcularVeredicto(false, 100)).toBe('sospechoso');
   });
 
-  it('normaliza severidad permitida o asigna Medio por defecto', () => {
+  it('normaliza severidad permitida (con y sin tilde) o asigna Medio por defecto', () => {
     expect(normalizarSeveridad('Bajo')).toBe('Bajo');
     expect(normalizarSeveridad('Medio')).toBe('Medio');
     expect(normalizarSeveridad('Alto')).toBe('Alto');
     expect(normalizarSeveridad('Crítico')).toBe('Crítico');
+    expect(normalizarSeveridad('Critico')).toBe('Crítico');
+    expect(toApiSeveridad('Crítico')).toBe('Critico');
     expect(normalizarSeveridad('desconocido')).toBe('Medio');
     expect(normalizarSeveridad('')).toBe('Medio');
     expect(normalizarSeveridad(undefined)).toBe('Medio');

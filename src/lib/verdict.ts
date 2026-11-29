@@ -1,4 +1,4 @@
-import type { NivelSeveridad, Veredicto } from './types';
+import type { NivelSeveridad, SeveridadApi, Veredicto } from './types';
 
 /**
  * Calcula el veredicto del análisis según la regla de negocio §6.1:
@@ -19,14 +19,26 @@ export function calcularVeredicto(esPhishing: boolean, score: number): Veredicto
 }
 
 /**
- * Normaliza y valida el nivel de severidad (§6.1):
- * Permitidos: Bajo, Medio, Alto, Crítico.
- * Cualquier otro valor se guarda como Medio.
+ * Normaliza y valida el nivel de severidad (§6.1 + contrato API sin tilde).
+ * Permitidos: Bajo, Medio, Alto, Crítico (y Critico / critico).
+ * Cualquier otro valor se normaliza a Medio.
  */
 export function normalizarSeveridad(severidad?: string): NivelSeveridad {
+  if (!severidad) return 'Medio';
+  const trimmed = severidad.trim();
+  if (trimmed === 'Critico' || trimmed === 'critico' || trimmed === 'Crítico') {
+    return 'Crítico';
+  }
   const permitidos: NivelSeveridad[] = ['Bajo', 'Medio', 'Alto', 'Crítico'];
-  if (severidad && permitidos.includes(severidad as NivelSeveridad)) {
-    return severidad as NivelSeveridad;
+  if (permitidos.includes(trimmed as NivelSeveridad)) {
+    return trimmed as NivelSeveridad;
   }
   return 'Medio';
+}
+
+/**
+ * Convierte la severidad de UI al enum esperado por los query params del backend (`Critico` sin tilde).
+ */
+export function toApiSeveridad(severidad: NivelSeveridad): SeveridadApi {
+  return severidad === 'Crítico' ? 'Critico' : severidad;
 }

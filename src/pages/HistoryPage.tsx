@@ -1,55 +1,100 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { DataTable } from '@/lib/../components/DataTable';
-import { ChevronLeftIcon, ChevronRightIcon } from '@/lib/../components/Icons';
-import { EmptyState, ErrorState, LoadingState } from '@/lib/../components/StateView';
-import { VerdictBadge } from '@/lib/../components/VerdictBadge';
-import { listAnalyses } from '@/lib/api';
-import { ApiError } from '@/lib/errors';
+import { DataTable } from '@/components/DataTable';
+import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, SearchIcon } from '@/components/Icons';
+import { EmptyState, ErrorState, LoadingState } from '@/components/StateView';
+import { VerdictBadge } from '@/components/VerdictBadge';
+import { exportAnalysesCsv, listAnalyses } from '@/lib/api';
+import { ApiError, getAnalizarErrorMessage } from '@/lib/errors';
 import { formatDateTime, formatResultCount, truncateText } from '@/lib/format';
 import { routes } from '@/lib/routes';
-import type { AnalisisListItem, Veredicto } from '@/lib/types';
+import type { AnalisisListItem, SeveridadApi, Veredicto } from '@/lib/types';
+import { MAX_PAGINA, MAX_SEARCH_QUERY_LEN } from '@/lib/validation';
 
-const ALL_VEREDICTOS: Veredicto[] = ['malicioso', 'sospechoso', 'sin_indicadores'];
+const ALL_VEREDICTOS: Veredicto[] = [
+  'malicioso',
+  'sospechoso',
+  'revision_manual',
+  'sin_indicadores',
+];
+
+const ALL_SEVERIDADES: { api: SeveridadApi; label: string }[] = [
+  { api: 'Critico', label: 'Crítico' },
+  { api: 'Alto', label: 'Alto' },
+  { api: 'Medio', label: 'Medio' },
+  { api: 'Bajo', label: 'Bajo' },
+];
+
 const PAGE_SIZE = 20;
 
+function parseVeredictosParam(param: string | null): Veredicto[] {
+  if (param === null) return ALL_VEREDICTOS;
+  if (param === 'ninguno') return [];
+  return param.split(',').filter((v) => ALL_VEREDICTOS.includes(v as Veredicto)) as Veredicto[];
+}
+
+function parseSeveridadesParam(param: string | null): SeveridadApi[] {
+  if (param === null) return ALL_SEVERIDADES.map((s) => s.api);
+  if (param === 'ninguna') return [];
+  const validApi = ALL_SEVERIDADES.map((s) => s.api);
+  return param.split(',').filter((s) => validApi.includes(s as SeveridadApi)) as SeveridadApi[];
+}
+
 /**
- * P05 · Historial (§4.4).
+ * P05 · Historial (§4.4 + filtros de severidad, búsqueda por asunto, fechas y exportación CSV).
  */
 export function HistoryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Leer estado de la URL (§4.4)
   const veredictoParam = searchParams.get('veredicto');
+  const severidadParam = searchParams.get('severidad');
+  const qParam = searchParams.get('q') ?? '';
+  const desdeParam = searchParams.get('desde') ?? '';
+  const hastaParam = searchParams.get('hasta') ?? '';
   const paginaParam = parseInt(searchParams.get('pagina') ?? '1', 10);
-  const activePage = Number.isNaN(paginaParam) || paginaParam < 1 ? 1 : paginaParam;
+  const activePage =
+    Number.isNaN(paginaParam) || paginaParam < 1 ? 1 : Math.min(MAX_PAGINA, paginaParam);
 
-  const selectedVeredictos: Veredicto[] =
-    veredictoParam !== null
-      ? (veredictoParam
-          .split(',')
-          .filter((v) => ALL_VEREDICTOS.includes(v as Veredicto)) as Veredicto[])
-      : ALL_VEREDICTOS;
+  const selectedVeredictos = parseVeredictosParam(veredictoParam);
+  const selectedSeveridades = parseSeveridadesParam(severidadParam);
 
+  const [searchInput, setSearchInput] = useState(qParam);
   const [items, setItems] = useState<AnalisisListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSearchInput(qParam);
+  }, [qParam]);
 
   const fetchHistory = useCallback(async () => {
     setLoading(true);
     setError(null);
-    try {
-      const veredictos =
-        veredictoParam !== null
-          ? (veredictoParam
-              .split(',')
-              .filter((v) => ALL_VEREDICTOS.includes(v as Veredicto)) as Veredicto[])
-          : ALL_VEREDICTOS;
 
+    const veredictos = parseVeredictosParam(veredictoParam);
+    const severidades = parseSeveridadesParam(severidadParam);
+
+    // Si se desmarcan todos los veredictos o severidades, devolver lista vacía sin enviar valores inválidos
+    if (veredictos.length === 0 || severidades.length === 0) {
+      setItems([]);
+      setTotal(0);
+      setTotalPages(1);
+      setLoading(false);
+      return;
+    }
+
+    try {
       const response = await listAnalyses({
-        veredicto: veredictos.length === 3 ? undefined : veredictos,
+        veredicto: veredictos.length === ALL_VEREDICTOS.length ? undefined : veredictos,
+        severidad: severidades.length === ALL_SEVERIDADES.length ? undefined : severidades,
+        q: qParam.trim() || undefined,
+        desde: desdeParam ? `${desdeParam}T00:00:00Z` : undefined,
+        hasta: hastaParam ? `${hastaParam}T23:59:59Z` : undefined,
         pagina: activePage,
         limite: PAGE_SIZE,
       });
@@ -73,29 +118,23 @@ export function HistoryPage() {
     } finally {
       setLoading(false);
     }
-  }, [veredictoParam, activePage]);
+  }, [veredictoParam, severidadParam, qParam, desdeParam, hastaParam, activePage]);
 
   useEffect(() => {
     fetchHistory();
   }, [fetchHistory]);
 
   // Manejo de cambio de filtros (AC-HIST-02, AC-HIST-03: reinicia pagina a 1)
-  const handleCheckboxChange = (veredicto: Veredicto) => {
+  const handleVeredictoChange = (veredicto: Veredicto) => {
     const isCurrentlySelected = selectedVeredictos.includes(veredicto);
-    let updated: Veredicto[];
-
-    if (isCurrentlySelected) {
-      updated = selectedVeredictos.filter((v) => v !== veredicto);
-    } else {
-      updated = [...selectedVeredictos, veredicto];
-    }
+    const updated = isCurrentlySelected
+      ? selectedVeredictos.filter((v) => v !== veredicto)
+      : [...selectedVeredictos, veredicto];
 
     const nextParams = new URLSearchParams(searchParams);
-    // AC-HIST-03: Reiniciar a página 1 al cambiar el filtro
     nextParams.delete('pagina');
 
     if (updated.length === 0) {
-      // Si desmarca todas, se pasa parámetro vacío o sin resultados
       nextParams.set('veredicto', 'ninguno');
     } else if (updated.length === ALL_VEREDICTOS.length) {
       nextParams.delete('veredicto');
@@ -106,8 +145,59 @@ export function HistoryPage() {
     setSearchParams(nextParams);
   };
 
+  const handleSeveridadChange = (sev: SeveridadApi) => {
+    const isCurrentlySelected = selectedSeveridades.includes(sev);
+    const updated = isCurrentlySelected
+      ? selectedSeveridades.filter((s) => s !== sev)
+      : [...selectedSeveridades, sev];
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('pagina');
+
+    if (updated.length === 0) {
+      nextParams.set('severidad', 'ninguna');
+    } else if (updated.length === ALL_SEVERIDADES.length) {
+      nextParams.delete('severidad');
+    } else {
+      nextParams.set('severidad', updated.join(','));
+    }
+
+    setSearchParams(nextParams);
+  };
+
+  const handleSearchSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('pagina');
+    const trimmed = searchInput.trim().slice(0, MAX_SEARCH_QUERY_LEN);
+    if (trimmed) {
+      nextParams.set('q', trimmed);
+    } else {
+      nextParams.delete('q');
+    }
+    setSearchParams(nextParams);
+  };
+
+  const handleDateChange = (key: 'desde' | 'hasta', value: string) => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('pagina');
+    if (value) {
+      nextParams.set(key, value);
+    } else {
+      nextParams.delete(key);
+    }
+    setSearchParams(nextParams);
+  };
+
+  const handleResetFilters = () => {
+    setSearchInput('');
+    setSearchParams(new URLSearchParams());
+  };
+
   const handlePageChange = (newPage: number) => {
-    if (newPage < 1 || newPage > totalPages || newPage === activePage) return;
+    if (newPage < 1 || newPage > totalPages || newPage === activePage || newPage > MAX_PAGINA) {
+      return;
+    }
     const nextParams = new URLSearchParams(searchParams);
     if (newPage === 1) {
       nextParams.delete('pagina');
@@ -118,7 +208,44 @@ export function HistoryPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Columnas para P05-T1 (§4.4: Fecha, Asunto, Remitente, Veredicto, Score)
+  const handleExportCsv = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setExportError(null);
+    try {
+      const blob = await exportAnalysesCsv({
+        veredicto:
+          selectedVeredictos.length === ALL_VEREDICTOS.length ? undefined : selectedVeredictos,
+        severidad:
+          selectedSeveridades.length === ALL_SEVERIDADES.length ? undefined : selectedSeveridades,
+        q: qParam.trim() || undefined,
+        desde: desdeParam ? `${desdeParam}T00:00:00Z` : undefined,
+        hasta: hastaParam ? `${hastaParam}T23:59:59Z` : undefined,
+      });
+
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'analyses.csv';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: unknown) {
+      setExportError(getAnalizarErrorMessage(err));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const hasActiveFilters =
+    selectedVeredictos.length < ALL_VEREDICTOS.length ||
+    selectedSeveridades.length < ALL_SEVERIDADES.length ||
+    Boolean(qParam.trim()) ||
+    Boolean(desdeParam) ||
+    Boolean(hastaParam);
+
+  // Columnas para P05-T1 (§4.4: Fecha, Asunto, Remitente, Veredicto, Score + Severidad)
   const columns = [
     {
       key: 'fecha',
@@ -130,7 +257,7 @@ export function HistoryPage() {
       header: 'Asunto',
       render: (item: AnalisisListItem) => (
         <Link to={routes.detail(item.id)} className="analysis-link">
-          {truncateText(item.correo.asunto, 60)}
+          {truncateText(item.correo.asunto || '(Sin asunto)', 60)}
         </Link>
       ),
     },
@@ -138,7 +265,7 @@ export function HistoryPage() {
       key: 'remitente',
       header: 'Remitente',
       render: (item: AnalisisListItem) => (
-        <span className="analysis-data-value--mono">{item.correo.remitente}</span>
+        <span className="analysis-data-value--mono">{item.correo.remitente || '—'}</span>
       ),
     },
     {
@@ -155,48 +282,169 @@ export function HistoryPage() {
         <span className="score-value">{item.resultado.score}</span>
       ),
     },
+    {
+      key: 'severidad',
+      header: 'Severidad',
+      render: (item: AnalisisListItem) =>
+        item.resultado.nivel_severidad ? (
+          <span
+            className={`meta-pill meta-pill--sev-${item.resultado.nivel_severidad.toLowerCase()}`}
+          >
+            {item.resultado.nivel_severidad}
+          </span>
+        ) : (
+          '—'
+        ),
+    },
   ];
 
   return (
     <section className="history-page">
-      <header className="page-header">
-        {/* P05-E1 */}
-        <h1>Historial de análisis</h1>
+      <header className="page-header history-header">
+        <div>
+          {/* P05-E1 */}
+          <h1>Historial de análisis</h1>
+        </div>
+        <button
+          type="button"
+          className="btn btn--secondary btn--sm"
+          onClick={handleExportCsv}
+          disabled={
+            exporting || selectedVeredictos.length === 0 || selectedSeveridades.length === 0
+          }
+          data-testid="export-csv-btn"
+        >
+          <DownloadIcon size={16} />
+          <span>{exporting ? 'Exportando…' : 'Exportar CSV'}</span>
+        </button>
       </header>
 
-      {/* P05-E2: Filtro por casillas */}
-      <fieldset className="history-filters" data-testid="p05-e2">
-        <legend className="history-filters__legend">Filtrar por veredicto</legend>
-        <div className="history-filters__checkboxes">
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={selectedVeredictos.includes('malicioso')}
-              onChange={() => handleCheckboxChange('malicioso')}
-              data-testid="filter-malicioso"
-            />
-            <span>Malicioso</span>
-          </label>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={selectedVeredictos.includes('sospechoso')}
-              onChange={() => handleCheckboxChange('sospechoso')}
-              data-testid="filter-sospechoso"
-            />
-            <span>Sospechoso</span>
-          </label>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={selectedVeredictos.includes('sin_indicadores')}
-              onChange={() => handleCheckboxChange('sin_indicadores')}
-              data-testid="filter-sin_indicadores"
-            />
-            <span>Sin indicadores</span>
-          </label>
+      {exportError && (
+        <div className="action-notice action-notice--error" role="alert">
+          {exportError}
         </div>
-      </fieldset>
+      )}
+
+      {/* P05-E2: Filtros completos */}
+      <div className="history-filters-grid">
+        <fieldset className="history-filters" data-testid="p05-e2">
+          <legend className="history-filters__legend">Filtrar por veredicto</legend>
+          <div className="history-filters__checkboxes">
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={selectedVeredictos.includes('malicioso')}
+                onChange={() => handleVeredictoChange('malicioso')}
+                data-testid="filter-malicioso"
+              />
+              <span>Malicioso</span>
+            </label>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={selectedVeredictos.includes('sospechoso')}
+                onChange={() => handleVeredictoChange('sospechoso')}
+                data-testid="filter-sospechoso"
+              />
+              <span>Sospechoso</span>
+            </label>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={selectedVeredictos.includes('revision_manual')}
+                onChange={() => handleVeredictoChange('revision_manual')}
+                data-testid="filter-revision_manual"
+              />
+              <span>Revisión manual</span>
+            </label>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={selectedVeredictos.includes('sin_indicadores')}
+                onChange={() => handleVeredictoChange('sin_indicadores')}
+                data-testid="filter-sin_indicadores"
+              />
+              <span>Sin indicadores</span>
+            </label>
+          </div>
+
+          <div className="history-filter-group">
+            <span className="history-filters__sublegend">Severidad</span>
+            <div className="history-filters__checkboxes">
+              {ALL_SEVERIDADES.map((sev) => (
+                <label key={sev.api} className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={selectedSeveridades.includes(sev.api)}
+                    onChange={() => handleSeveridadChange(sev.api)}
+                    data-testid={`filter-sev-${sev.api.toLowerCase()}`}
+                  />
+                  <span>{sev.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="history-search-row">
+            <form onSubmit={handleSearchSubmit} className="history-search-form">
+              <label htmlFor="history-search-input" className="sr-only-input">
+                Buscar por asunto
+              </label>
+              <input
+                id="history-search-input"
+                type="search"
+                maxLength={MAX_SEARCH_QUERY_LEN}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Buscar por asunto…"
+                className="form-input history-search-input"
+                data-testid="history-search-input"
+              />
+              <button
+                type="submit"
+                className="btn btn--primary btn--sm"
+                data-testid="history-search-btn"
+              >
+                <SearchIcon size={14} />
+                <span>Buscar</span>
+              </button>
+            </form>
+
+            <div className="history-date-inputs">
+              <label className="history-date-label">
+                <span>Desde</span>
+                <input
+                  type="date"
+                  value={desdeParam}
+                  onChange={(e) => handleDateChange('desde', e.target.value)}
+                  className="form-input history-date-input"
+                  data-testid="filter-desde"
+                />
+              </label>
+              <label className="history-date-label">
+                <span>Hasta</span>
+                <input
+                  type="date"
+                  value={hastaParam}
+                  onChange={(e) => handleDateChange('hasta', e.target.value)}
+                  className="form-input history-date-input"
+                  data-testid="filter-hasta"
+                />
+              </label>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={handleResetFilters}
+                  data-testid="reset-filters-btn"
+                >
+                  Limpiar
+                </button>
+              )}
+            </div>
+          </div>
+        </fieldset>
+      </div>
 
       {/* Estados y contenido */}
       {loading ? (
@@ -209,16 +457,11 @@ export function HistoryPage() {
           message="No hay análisis con estos filtros."
           className="history-empty"
           action={
-            selectedVeredictos.length < 3 ? (
+            hasActiveFilters ? (
               <button
                 type="button"
                 className="btn btn--secondary btn--sm"
-                onClick={() => {
-                  const nextParams = new URLSearchParams(searchParams);
-                  nextParams.delete('veredicto');
-                  nextParams.delete('pagina');
-                  setSearchParams(nextParams);
-                }}
+                onClick={handleResetFilters}
               >
                 Restablecer filtros
               </button>

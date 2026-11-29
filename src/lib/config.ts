@@ -29,6 +29,8 @@ export function isMockApiEnabled(): boolean {
 export const config = {
   /** Base de la API. Vacío = mismo origen (`/api/*`), recomendado por §3.1. */
   apiBaseUrl: normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL),
+  /** Clave opcional para cabecera X-API-Key si el backend la exige. */
+  apiKey: (import.meta.env.VITE_API_KEY ?? '').trim(),
   /** Usa la API simulada del navegador (evaluado dinámicamente). */
   get useMockApi(): boolean {
     return isMockApiEnabled();
