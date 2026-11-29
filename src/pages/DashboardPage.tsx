@@ -80,9 +80,7 @@ export function DashboardPage() {
             err.status === 504 ||
             err.codigo === 'BACKEND_NO_DISPONIBLE')
         ) {
-          setError(
-            'El backend no responde. Verifique la conexión con el servidor o active el Modo demo.',
-          );
+          setError('El servidor no responde en este momento. Intente nuevamente en unos segundos.');
         } else {
           setError('No se pudo cargar el tablero.');
         }

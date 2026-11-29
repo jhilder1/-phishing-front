@@ -17,13 +17,7 @@ export function isMockApiEnabled(): boolean {
   if (mockApiOverride !== null) {
     return mockApiOverride;
   }
-  if (typeof window !== 'undefined') {
-    const params = new URLSearchParams(window.location.search);
-    const demoParam = params.get('demo');
-    if (demoParam === 'true') return true;
-    if (demoParam === 'false') return false;
-  }
-  return import.meta.env.VITE_API_MOCK === 'true' || import.meta.env.MODE === 'test';
+  return import.meta.env.MODE === 'test';
 }
 
 export const config = {

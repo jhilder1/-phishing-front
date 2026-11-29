@@ -36,7 +36,8 @@ describe('ErrorBoundary', () => {
     ).toBeInTheDocument();
 
     expect(screen.getByTestId('error-boundary-retry')).toBeInTheDocument();
-    expect(screen.getByTestId('error-boundary-demo')).toBeInTheDocument();
+    expect(screen.queryByTestId('error-boundary-demo')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Ir al inicio/i })).toBeInTheDocument();
 
     consoleSpy.mockRestore();
   });

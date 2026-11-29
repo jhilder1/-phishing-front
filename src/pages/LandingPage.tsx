@@ -316,10 +316,10 @@ export function LandingPage() {
             <div className="lp-capability-icon lp-capability-icon--lock">
               <LockIcon size={26} />
             </div>
-            <h3 className="lp-capability-title">Modo Demo / Producción Instantáneo</h3>
+            <h3 className="lp-capability-title">Capturas con Visión IA y Monitoreo Gmail</h3>
             <p className="lp-capability-desc">
-              Alterne con un solo clic entre un servidor simulado en memoria y una API de producción
-              en vivo sin necesidad de recargar la aplicación.
+              Analice correos pegando texto, subiendo un archivo .eml, cargando una captura de
+              pantalla o conectando su buzón de Gmail para revisión automática.
             </p>
           </div>
         </div>

@@ -39,12 +39,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     this.setState({ hasError: false, error: null });
   };
 
-  handleEnableDemo = (): void => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('demo', 'true');
-    window.location.href = url.toString();
-  };
-
   handleGoHome = (): void => {
     window.location.href = '/';
   };
@@ -67,17 +61,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             </h1>
 
             <p className="error-boundary-card__text">
-              No se pudo comunicar con el servidor o procesar la información del correo. Si el
-              backend en producción se encuentra temporalmente inactivo, puede continuar explorando
-              la aplicación con el Modo Demo.
+              No se pudo comunicar con el servidor o procesar la información del correo en este
+              momento. Intente nuevamente en unos segundos o regrese al inicio.
             </p>
-
-            {this.state.error && (
-              <details className="error-boundary-details">
-                <summary>Detalles del error técnico</summary>
-                <code>{this.state.error.message}</code>
-              </details>
-            )}
 
             <div className="error-boundary-actions">
               <button
@@ -88,15 +74,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               >
                 <RefreshIcon size={16} />
                 <span>Reintentar</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={this.handleEnableDemo}
-                className="btn btn--outline"
-                data-testid="error-boundary-demo"
-              >
-                <span>Activar Modo Demo</span>
               </button>
 
               <button type="button" onClick={this.handleGoHome} className="btn btn--secondary">

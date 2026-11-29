@@ -835,9 +835,8 @@ export function AnalyzePage() {
               Arrastre una captura del correo, selecciónela o péguela con <code>Ctrl+V</code>
             </p>
             <p className="eml-dropzone__hint">
-              {config.useMockApi
-                ? 'OCR local en su navegador (Modo Demo) · PNG, JPG o WEBP (máx. 10 MB)'
-                : 'Extracción inteligente con IA (Visión) + respaldo OCR local · PNG, JPG o WEBP (máx. 10 MB)'}
+              Extracción inteligente con IA (Visión) + respaldo OCR local · PNG, JPG o WEBP (máx. 10
+              MB)
             </p>
             <label htmlFor="image-file-input" className="btn btn--secondary btn--sm">
               Seleccionar imagen
@@ -1104,7 +1103,7 @@ export function AnalyzePage() {
                 >
                   Pegar contenido
                 </button>{' '}
-                o activar el <strong>Modo demo</strong> en la barra superior.
+                o reintentar en unos segundos.
               </p>
             </div>
           )}

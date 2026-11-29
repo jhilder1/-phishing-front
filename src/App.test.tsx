@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from './App';
 import { routerFuture } from './lib/router';
@@ -12,14 +12,15 @@ function renderAt(path: string) {
 }
 
 describe('Enrutamiento (§4.0)', () => {
-  it('muestra la cabecera global con los enlaces en orden y "Modo demo"', async () => {
+  it('muestra la cabecera global con los 4 enlaces en orden y sin botón de Modo demo', async () => {
     renderAt('/');
     const nav = screen.getByRole('navigation', { name: 'Principal' });
     const links = within(nav)
       .getAllByRole('link')
       .map((a) => a.textContent);
     expect(links).toEqual(['Inicio', 'Tablero', 'Analizar correo', 'Historial']);
-    expect(screen.getByText('Modo demo')).toBeInTheDocument();
+    expect(screen.queryByText(/Modo demo/i)).not.toBeInTheDocument();
+    expect(screen.getByText('En línea')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Detector de Phishing' })).toHaveAttribute('href', '/');
     await screen.findByRole('heading', {
       level: 2,
@@ -51,17 +52,5 @@ describe('Enrutamiento (§4.0)', () => {
   it('AC-DET-05: un id inválido en /analisis/:id muestra G01', () => {
     renderAt('/analisis/abc');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Página no encontrada');
-  });
-
-  it('permite alternar entre Modo demo y Producción desde el interruptor de la cabecera', () => {
-    renderAt('/no-existe');
-    const modeSwitch = screen.getByRole('button', { name: /Modo actual:/i });
-    expect(modeSwitch).toHaveTextContent('Modo demo');
-
-    fireEvent.click(modeSwitch);
-    expect(modeSwitch).toHaveTextContent('Producción');
-
-    fireEvent.click(modeSwitch);
-    expect(modeSwitch).toHaveTextContent('Modo demo');
   });
 });
