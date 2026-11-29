@@ -612,13 +612,14 @@ async function getImageDimensions(file: File): Promise<{ width?: number; height?
 }
 
 async function preprocessImageForOcr(file: File): Promise<{
-  source: Blob;
+  source: Blob | string;
   width?: number;
   height?: number;
+  preprocessed: boolean;
 }> {
   const dims = await getImageDimensions(file);
   if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') {
-    return { source: file, ...dims };
+    return { source: file, ...dims, preprocessed: false };
   }
 
   let bmp: ImageBitmap | null = null;
@@ -626,10 +627,10 @@ async function preprocessImageForOcr(file: File): Promise<{
     bmp = await createImageBitmap(file);
     const maxSide = Math.max(bmp.width, bmp.height);
     let scale = 1;
-    if (maxSide > 1800) {
-      scale = 1800 / maxSide;
+    if (maxSide > 1600) {
+      scale = 1600 / maxSide;
     } else if (bmp.width > 0 && bmp.width < 900) {
-      scale = Math.min(1.5, 1800 / maxSide);
+      scale = Math.min(1.5, 1600 / maxSide);
     }
 
     const targetW = Math.max(1, Math.round(bmp.width * scale));
@@ -639,7 +640,7 @@ async function preprocessImageForOcr(file: File): Promise<{
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      return { source: file, width: bmp.width, height: bmp.height };
+      return { source: file, width: bmp.width, height: bmp.height, preprocessed: false };
     }
 
     ctx.drawImage(bmp, 0, 0, targetW, targetH);
@@ -686,6 +687,11 @@ async function preprocessImageForOcr(file: File): Promise<{
       }
     }
 
+    // Si la imagen parece bloqueada/uniforme (p. ej. protección anti-canvas), usar original
+    if (p98 - p2 < 8) {
+      return { source: file, width: bmp.width, height: bmp.height, preprocessed: false };
+    }
+
     const low = isDarkTheme ? 255 - p98 : p2;
     const high = isDarkTheme ? 255 - p2 : p98;
     const span = Math.max(24, high - low);
@@ -702,13 +708,13 @@ async function preprocessImageForOcr(file: File): Promise<{
     }
 
     ctx.putImageData(imgData, 0, 0);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-    if (!blob) {
-      return { source: file, width: targetW, height: targetH };
+    const dataUrl = canvas.toDataURL('image/png');
+    if (!dataUrl || !dataUrl.startsWith('data:image/png')) {
+      return { source: file, width: targetW, height: targetH, preprocessed: false };
     }
-    return { source: blob, width: targetW, height: targetH };
+    return { source: dataUrl, width: targetW, height: targetH, preprocessed: true };
   } catch {
-    return { source: file, ...dims };
+    return { source: file, ...dims, preprocessed: false };
   } finally {
     bmp?.close();
   }
@@ -747,7 +753,15 @@ export async function extractOcrFromImage(
       throw new DOMException('OCR cancelado', 'AbortError');
     }
 
-    const result = await worker.recognize(prepared.source, {}, { text: true, blocks: true });
+    let result;
+    try {
+      result = await worker.recognize(prepared.source, {}, { text: true, blocks: true });
+    } catch {
+      if (!prepared.preprocessed) {
+        throw new Error('No se pudo reconocer la imagen con OCR.');
+      }
+      result = await worker.recognize(file, {}, { text: true, blocks: true });
+    }
     if (signal?.aborted) {
       throw new DOMException('OCR cancelado', 'AbortError');
     }
