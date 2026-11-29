@@ -27,6 +27,7 @@ import type {
   AnalisisListParams,
   AnalisisListResponse,
   AnalizarPayload,
+  ExtraccionImagenResultado,
   FeedbackValor,
   GmailJobEstado,
   IntegracionesEstado,
@@ -252,6 +253,31 @@ export async function createAnalysis(
 
   const raw = await handleResponse<unknown>(response);
   return adaptBackendAnalysis(raw);
+}
+
+/**
+ * Extrae remitente, destinatario, asunto y cuerpo desde una captura usando Visión IA.
+ * POST /api/analyses/extract-image
+ */
+export async function extractEmailFromImageApi(
+  file: File,
+  signal?: AbortSignal,
+): Promise<ExtraccionImagenResultado> {
+  if (config.useMockApi) {
+    throw new ApiError(503, 'MODO_DEMO', 'Extracción con IA no disponible en modo demo.');
+  }
+
+  const formData = new FormData();
+  formData.append('archivo', file);
+
+  const response = await safeFetch(apiUrl('/analyses/extract-image'), {
+    method: 'POST',
+    headers: buildAuthHeaders({ Accept: 'application/json' }),
+    body: formData,
+    signal,
+  });
+
+  return handleResponse<ExtraccionImagenResultado>(response);
 }
 
 /**

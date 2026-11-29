@@ -196,4 +196,69 @@ describe('Síntesis OCR de correos (emailOcr.ts)', () => {
     expect(parsed.remitente).toBe('');
     expect(parsed.advertencias.some((w) => w.includes('remitente'))).toBe(true);
   });
+
+  it('fusiona columnas separadas en la misma fila horizontal y repara @ leído como © o con espacios', () => {
+    const parsed = parseOcrEmailResult({
+      confidence: 84,
+      imageWidth: 900,
+      imageHeight: 1600,
+      text: 'raw',
+      lines: [
+        { text: 'De', confidence: 90, bbox: { x0: 40, y0: 420, x1: 90, y1: 446 } },
+        {
+          text: 'DIRECCION PROGRAMA INGENIERIA',
+          confidence: 92,
+          bbox: { x0: 180, y0: 422, x1: 680, y1: 448 },
+        },
+        {
+          text: 'direccion.ingesistemas © ucaldas.edu.co',
+          confidence: 74,
+          bbox: { x0: 180, y0: 486, x1: 700, y1: 512 },
+        },
+        { text: 'Cco', confidence: 88, bbox: { x0: 40, y0: 540, x1: 100, y1: 564 } },
+        {
+          text: 'gestudiantes.ingenieriasistemas',
+          confidence: 82,
+          bbox: { x0: 180, y0: 542, x1: 720, y1: 566 },
+        },
+        {
+          text: '.d @ucaldas.edu.co',
+          confidence: 79,
+          bbox: { x0: 180, y0: 572, x1: 450, y1: 596 },
+        },
+        {
+          text: 'Asunto: Recordatorio de inscripción',
+          confidence: 94,
+          bbox: { x0: 40, y0: 200, x1: 600, y1: 230 },
+        },
+        {
+          text: 'PARA: TODOS LOS ESTUDIANTES SEMESTRE 2027-1',
+          confidence: 95,
+          bbox: { x0: 40, y0: 760, x1: 720, y1: 790 },
+        },
+      ],
+    });
+
+    expect(parsed.remitente).toBe('direccion.ingesistemas@ucaldas.edu.co');
+    expect(parsed.destinatario).toBe('gestudiantes.ingenieriasistemas.d@ucaldas.edu.co');
+    expect(parsed.asunto).toBe('Recordatorio de inscripción');
+    expect(parsed.cuerpo).toBe('PARA: TODOS LOS ESTUDIANTES SEMESTRE 2027-1');
+  });
+
+  it('usa respaldo del segundo correo en zona de cabeceras cuando la etiqueta Cco se degrada', () => {
+    const parsed = parseOcrEmailText(
+      [
+        'De',
+        'direccion.ingesistemas@ucaldas.edu.co',
+        'Xco',
+        'gestudiantes.ingenieriasistemas.d@ucaldas.edu.co',
+        'Fecha 29 nov 2026, 8:00 a.m.',
+        'Asunto: Aviso académico',
+        'Contenido del mensaje de prueba completo.',
+      ].join('\n'),
+    );
+
+    expect(parsed.remitente).toBe('direccion.ingesistemas@ucaldas.edu.co');
+    expect(parsed.destinatario).toBe('gestudiantes.ingenieriasistemas.d@ucaldas.edu.co');
+  });
 });

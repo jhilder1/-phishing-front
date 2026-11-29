@@ -55,13 +55,19 @@ const TRAILING_ICON_CHAR_REGEX = /\s+[*+~•»©®°|]+$/;
 function cleanOcrEmailToken(raw: string): string {
   return raw
     .trim()
-    .replace(/^[[<("']+/, '')
+    .replace(/^[.[<("']+/, '')
     .replace(/[\]>)"',;.:]+$/, '');
 }
 
 function extractFirstEmail(text: string): string {
-  const fixedSpacing = text.replace(/\s*@\s*/g, '@');
-  const match = fixedSpacing.match(EMAIL_IN_TEXT_REGEX);
+  const repaired = text
+    .replace(
+      /([a-zA-Z0-9._%+-]+)\s*[©®]\s*([a-zA-Z0-9.-]+\.(?:edu\.co|com\.co|gov\.co|edu|com|org|net|gov|gob|co|es|io|mx|ar|cl|pe)\b)/gi,
+      '$1@$2',
+    )
+    .replace(/\s*@\s*/g, '@')
+    .replace(/\s*\.\s*(?=(?:edu|com|org|net|gov|gob|mil|co|es|ar|mx|cl|pe)\b)/gi, '.');
+  const match = repaired.match(EMAIL_IN_TEXT_REGEX);
   if (!match?.[0]) return '';
   const candidate = cleanOcrEmailToken(match[0]);
   return isEmailValid(candidate) ? candidate : '';
@@ -157,20 +163,23 @@ function stitchWrappedEmailLines(lines: string[]): string[] {
     const next = lines[i + 1];
 
     if (next !== undefined) {
-      const nextTrim = next.trim();
+      const nextCompact = next
+        .trim()
+        .replace(/([a-zA-Z0-9._%+-]*)\s*[©®@]\s*([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi, '$1@$2');
       const curTrim = current.trimEnd();
 
       const nextIsWrappedEmailTail =
-        (/^[.@][^\s]*@[^\s]+\.[a-zA-Z]{2,}$/i.test(nextTrim) ||
-          (/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/i.test(nextTrim) &&
+        (/^[.@][^\s]*@[^\s]+\.[a-zA-Z]{2,}$/i.test(nextCompact) ||
+          (/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/i.test(nextCompact) &&
             /[a-zA-Z0-9._-]+[._-]$/.test(curTrim) &&
             !curTrim.includes('@'))) &&
-        !/\s/.test(nextTrim);
+        !/\s/.test(nextCompact);
 
-      const prevEndsAtSign = /@$/.test(curTrim) && /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/i.test(nextTrim);
+      const prevEndsAtSign =
+        /@$/.test(curTrim) && /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/i.test(nextCompact);
 
       if (nextIsWrappedEmailTail || prevEndsAtSign) {
-        stitched.push(`${curTrim}${nextTrim}`);
+        stitched.push(`${curTrim}${nextCompact}`);
         i += 1;
         continue;
       }
@@ -183,10 +192,71 @@ function stitchWrappedEmailLines(lines: string[]): string[] {
 }
 
 /**
+ * Fusiona líneas que comparten la misma fila horizontal (tablas de 2 columnas De/Cco partidas en bloques).
+ */
+function mergeSameRowOcrLines(rawLines: OcrLineInfo[]): OcrLineInfo[] {
+  if (rawLines.length <= 1) return rawLines;
+  const withBbox = rawLines.filter((l) => l.bbox && l.bbox.y1 > l.bbox.y0);
+  if (withBbox.length < 2) {
+    return rawLines;
+  }
+
+  const withoutBbox = rawLines.filter((l) => !l.bbox || l.bbox.y1 <= l.bbox.y0);
+  const sorted = [...withBbox].sort((a, b) => {
+    const cyA = (a.bbox!.y0 + a.bbox!.y1) / 2;
+    const cyB = (b.bbox!.y0 + b.bbox!.y1) / 2;
+    if (Math.abs(cyA - cyB) > 1) return cyA - cyB;
+    return a.bbox!.x0 - b.bbox!.x0;
+  });
+
+  const rows: OcrLineInfo[][] = [];
+  for (const line of sorted) {
+    const cy = (line.bbox!.y0 + line.bbox!.y1) / 2;
+    const h = Math.max(1, line.bbox!.y1 - line.bbox!.y0);
+    const currentRow = rows[rows.length - 1];
+    if (currentRow && currentRow.length > 0) {
+      const anchor = currentRow[0]!;
+      const anchorCy = (anchor.bbox!.y0 + anchor.bbox!.y1) / 2;
+      const anchorH = Math.max(1, anchor.bbox!.y1 - anchor.bbox!.y0);
+      const tolerance = Math.max(8, Math.min(h, anchorH) * 0.65);
+      if (Math.abs(cy - anchorCy) <= tolerance) {
+        currentRow.push(line);
+        continue;
+      }
+    }
+    rows.push([line]);
+  }
+
+  const merged = rows.map((row): OcrLineInfo => {
+    if (row.length === 1) return row[0]!;
+    const ordered = [...row].sort((a, b) => (a.bbox?.x0 ?? 0) - (b.bbox?.x0 ?? 0));
+    const words = ordered.flatMap((part) => part.words ?? []);
+    const confidenceAvg = ordered.reduce((sum, part) => sum + part.confidence, 0) / ordered.length;
+    const mergedBbox: OcrBbox = {
+      x0: Math.min(...ordered.map((p) => p.bbox!.x0)),
+      y0: Math.min(...ordered.map((p) => p.bbox!.y0)),
+      x1: Math.max(...ordered.map((p) => p.bbox!.x1)),
+      y1: Math.max(...ordered.map((p) => p.bbox!.y1)),
+    };
+    return {
+      text: ordered
+        .map((p) => p.text.trim())
+        .filter(Boolean)
+        .join(' '),
+      confidence: confidenceAvg,
+      bbox: mergedBbox,
+      words: words.length > 0 ? words : undefined,
+    };
+  });
+
+  return withoutBbox.length > 0 ? [...merged, ...withoutBbox] : merged;
+}
+
+/**
  * Limpia palabras basura en bordes de línea y líneas de barra de estado/navegación móvil usando coordenadas y confianza.
  */
 function cleanOcrLines(extraction: OcrExtractionResult): string[] {
-  const rawLines = extraction.lines;
+  const rawLines = mergeSameRowOcrLines(extraction.lines ?? []);
   if (!rawLines || rawLines.length === 0) {
     return extraction.text
       .replace(/\r\n?/g, '\n')
@@ -301,12 +371,14 @@ function parseCleanedLines(
       }
     }
 
-    // 2. Bloque Remitente (con o sin ":", en 1 o varias líneas)
+    // 2. Bloque Remitente (con o sin ":", o etiqueta sola en su línea)
     if (!remitente) {
-      const fromExplicit = line.match(/^(?:de|from|remitente)\s*[:-]\s*(.+)$/i);
-      const fromNoColon = line.match(/^(?:de|from|remitente)\s+(.+)$/i);
-      if (fromExplicit || fromNoColon) {
-        const found = findEmailInBlock(lines, i, 3);
+      const fromExplicit =
+        /^(?:de|from|remitente)\s*[:-]?\s*$/i.test(line) ||
+        /^(?:de|from|remitente)\s*[:-]\s*(.+)$/i.test(line) ||
+        /^(?:de|from|remitente)\s+(.+)$/i.test(line);
+      if (fromExplicit) {
+        const found = findEmailInBlock(lines, i, 4);
         if (found) {
           remitente = found.email;
           firstHeaderIdx = Math.min(firstHeaderIdx, i);
@@ -320,13 +392,15 @@ function parseCleanedLines(
       }
     }
 
-    // 3. Bloque Destinatario (Para / To / Cc / Cco / Bcc, con o sin ":")
+    // 3. Bloque Destinatario (Para / To / Cc / Cco / Bcc, con o sin ":" o etiqueta sola)
     // Regla: solo se consume si el bloque contiene un correo válido para no robar líneas del cuerpo como "PARA: TODOS LOS ESTUDIANTES..."
     if (!destinatario) {
-      const toExplicit = line.match(/^(?:para|to|destinatario|cco|cc|bcc)\s*[:-]\s*(.+)$/i);
-      const toNoColon = line.match(/^(?:para|to|destinatario|cco|cc|bcc)\s+(.+)$/i);
-      if (toExplicit || toNoColon) {
-        const found = findEmailInBlock(lines, i, 2);
+      const toExplicit =
+        /^(?:para|to|destinatario|cco|cc|bcc)\s*[:-]?\s*$/i.test(line) ||
+        /^(?:para|to|destinatario|cco|cc|bcc)\s*[:-]\s*(.+)$/i.test(line) ||
+        /^(?:para|to|destinatario|cco|cc|bcc)\s+(.+)$/i.test(line);
+      if (toExplicit) {
+        const found = findEmailInBlock(lines, i, 3);
         if (found) {
           destinatario = found.email;
           firstHeaderIdx = Math.min(firstHeaderIdx, i);
@@ -367,6 +441,23 @@ function parseCleanedLines(
         if (line.replace(email, '').replace(/[<>():\s]/g, '').length === 0) {
           consumed.add(i);
         }
+        break;
+      }
+    }
+  }
+
+  // Fallback destinatario: segundo correo distinto al remitente dentro de la zona de cabeceras
+  if (remitente && !destinatario) {
+    const headerFallbackLimit =
+      headerZoneEnd >= 0 ? Math.min(lines.length, headerZoneEnd + 1) : Math.min(lines.length, 15);
+    for (let i = 0; i < headerFallbackLimit; i++) {
+      if (consumed.has(i)) continue;
+      const line = lines[i]?.trim() ?? '';
+      const email = extractFirstEmail(line);
+      if (email && email.toLowerCase() !== remitente.toLowerCase()) {
+        destinatario = email;
+        consumed.add(i);
+        headerZoneEnd = Math.max(headerZoneEnd, i);
         break;
       }
     }
@@ -520,6 +611,109 @@ async function getImageDimensions(file: File): Promise<{ width?: number; height?
   return {};
 }
 
+async function preprocessImageForOcr(file: File): Promise<{
+  source: Blob;
+  width?: number;
+  height?: number;
+}> {
+  const dims = await getImageDimensions(file);
+  if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') {
+    return { source: file, ...dims };
+  }
+
+  let bmp: ImageBitmap | null = null;
+  try {
+    bmp = await createImageBitmap(file);
+    const maxSide = Math.max(bmp.width, bmp.height);
+    let scale = 1;
+    if (maxSide > 1800) {
+      scale = 1800 / maxSide;
+    } else if (bmp.width > 0 && bmp.width < 900) {
+      scale = Math.min(1.5, 1800 / maxSide);
+    }
+
+    const targetW = Math.max(1, Math.round(bmp.width * scale));
+    const targetH = Math.max(1, Math.round(bmp.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return { source: file, width: bmp.width, height: bmp.height };
+    }
+
+    ctx.drawImage(bmp, 0, 0, targetW, targetH);
+    const imgData = ctx.getImageData(0, 0, targetW, targetH);
+    const data = imgData.data;
+    const pixelCount = targetW * targetH;
+    const lumValues = new Uint8Array(pixelCount);
+    const hist = new Uint32Array(256);
+    let sumLum = 0;
+
+    for (let p = 0; p < pixelCount; p++) {
+      const idx = p * 4;
+      const lum = Math.min(
+        255,
+        Math.max(
+          0,
+          Math.round(0.299 * data[idx]! + 0.587 * data[idx + 1]! + 0.114 * data[idx + 2]!),
+        ),
+      );
+      lumValues[p] = lum;
+      hist[lum] = (hist[lum] ?? 0) + 1;
+      sumLum += lum;
+    }
+
+    const avgLum = sumLum / Math.max(1, pixelCount);
+    const isDarkTheme = avgLum < 128;
+
+    const p2Target = Math.floor(pixelCount * 0.02);
+    const p98Target = Math.floor(pixelCount * 0.98);
+    let cum = 0;
+    let p2 = 0;
+    let p98 = 255;
+    let foundLow = false;
+
+    for (let v = 0; v < 256; v++) {
+      cum += hist[v] ?? 0;
+      if (!foundLow && cum >= p2Target) {
+        p2 = v;
+        foundLow = true;
+      }
+      if (cum >= p98Target) {
+        p98 = v;
+        break;
+      }
+    }
+
+    const low = isDarkTheme ? 255 - p98 : p2;
+    const high = isDarkTheme ? 255 - p2 : p98;
+    const span = Math.max(24, high - low);
+
+    for (let p = 0; p < pixelCount; p++) {
+      const base = isDarkTheme ? 255 - lumValues[p]! : lumValues[p]!;
+      const norm = Math.max(0, Math.min(1, (base - low) / span));
+      const boosted = Math.round(Math.pow(norm, 1.15) * 255);
+      const idx = p * 4;
+      data[idx] = boosted;
+      data[idx + 1] = boosted;
+      data[idx + 2] = boosted;
+      data[idx + 3] = 255;
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) {
+      return { source: file, width: targetW, height: targetH };
+    }
+    return { source: blob, width: targetW, height: targetH };
+  } catch {
+    return { source: file, ...dims };
+  } finally {
+    bmp?.close();
+  }
+}
+
 /**
  * Ejecuta OCR estructurado localmente en el navegador sobre una captura de correo.
  */
@@ -532,9 +726,9 @@ export async function extractOcrFromImage(
     throw new DOMException('OCR cancelado', 'AbortError');
   }
 
-  const [{ createWorker }, dims] = await Promise.all([
+  const [{ createWorker }, prepared] = await Promise.all([
     import('tesseract.js'),
-    getImageDimensions(file),
+    preprocessImageForOcr(file),
   ]);
 
   const worker = await createWorker('spa+eng', undefined, {
@@ -553,7 +747,7 @@ export async function extractOcrFromImage(
       throw new DOMException('OCR cancelado', 'AbortError');
     }
 
-    const result = await worker.recognize(file, {}, { text: true, blocks: true });
+    const result = await worker.recognize(prepared.source, {}, { text: true, blocks: true });
     if (signal?.aborted) {
       throw new DOMException('OCR cancelado', 'AbortError');
     }
@@ -584,8 +778,8 @@ export async function extractOcrFromImage(
       confidence:
         typeof result.data?.confidence === 'number' ? Math.round(result.data.confidence) : 0,
       lines,
-      imageWidth: dims.width,
-      imageHeight: dims.height,
+      imageWidth: prepared.width,
+      imageHeight: prepared.height,
     };
   } finally {
     await worker.terminate();

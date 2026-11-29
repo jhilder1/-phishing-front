@@ -228,6 +228,19 @@ export type AnalizarPayload =
 export interface EstadoIntegracion {
   estado: 'ok' | 'degradado' | (string & {});
   modo?: string;
+  correo?: string;
+}
+
+export interface ExtraccionImagenResultado {
+  remitente: string;
+  destinatario: string;
+  asunto: string;
+  cuerpo: string;
+  urls_detectadas: string[];
+  advertencias: string[];
+  confianza: number;
+  proveedor: string;
+  modelo: string;
 }
 
 export interface IntegracionesEstado {

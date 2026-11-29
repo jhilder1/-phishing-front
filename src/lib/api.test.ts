@@ -3,6 +3,7 @@ import {
   createAnalysis,
   deleteAnalysis,
   exportAnalysesCsv,
+  extractEmailFromImageApi,
   getAnalysis,
   getGmailJobStatus,
   getIntegrations,
@@ -240,5 +241,38 @@ describe('API client (contratos reales y fallos de red)', () => {
       status: 503,
       codigo: 'SERVICIO_NO_DISPONIBLE',
     });
+  });
+
+  it('envía multipart/form-data a POST /api/analyses/extract-image en extractEmailFromImageApi', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          remitente: 'direccion.ingesistemas@ucaldas.edu.co',
+          destinatario: 'gestudiantes.ingenieriasistemas.d@ucaldas.edu.co',
+          asunto: 'Cupo en la opcional',
+          cuerpo: 'PARA: TODOS LOS ESTUDIANTES',
+          urls_detectadas: [],
+          advertencias: [],
+          confianza: 96,
+          proveedor: 'gemini',
+          modelo: 'gemini-2.5-flash-lite',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const file = new File(['png-bytes'], 'captura.png', { type: 'image/png' });
+    const extracted = await extractEmailFromImageApi(file);
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/api/analyses/extract-image'),
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.any(FormData),
+      }),
+    );
+    expect(extracted.remitente).toBe('direccion.ingesistemas@ucaldas.edu.co');
+    expect(extracted.destinatario).toBe('gestudiantes.ingenieriasistemas.d@ucaldas.edu.co');
+    expect(extracted.proveedor).toBe('gemini');
   });
 });

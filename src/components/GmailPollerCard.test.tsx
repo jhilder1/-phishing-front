@@ -9,7 +9,7 @@ describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
     vi.restoreAllMocks();
   });
 
-  it('muestra estado "Sin credenciales en el servidor" cuando gmail está degradado', () => {
+  it('muestra estado "Sin credenciales en el servidor" y oculta el buzón falso cuando gmail está degradado', () => {
     render(
       <GmailPollerCard
         gmailIntegration={{ estado: 'degradado' }}
@@ -20,6 +20,9 @@ describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
 
     expect(screen.getByText('Sin credenciales en el servidor')).toBeInTheDocument();
     expect(screen.getByText('Sin ciclos')).toBeInTheDocument();
+    expect(screen.getByTestId('gmail-forward-unlinked')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('buzon.phishguard@gmail.com')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('copy-gmail-inbox-btn')).not.toBeInTheDocument();
   });
 
   it('muestra estado "Conectado" y dispara lectura manual con "Leer bandeja ahora"', async () => {
@@ -104,5 +107,33 @@ describe('GmailPollerCard (automatización de bandeja Gmail)', () => {
     const inboxInput = screen.getByTestId('gmail-inbox-input');
     fireEvent.change(inboxInput, { target: { value: 'buzon@empresa.com' } });
     expect(copyBtn).not.toBeDisabled();
+  });
+
+  it('permite copiar el correo del servidor con fallback si navigator.clipboard no está disponible', async () => {
+    const execMock = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, 'execCommand', {
+      value: execMock,
+      configurable: true,
+    });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    });
+
+    render(
+      <GmailPollerCard
+        gmailIntegration={{ estado: 'ok', correo: 'monitoreo@ucaldas.edu.co' }}
+        gmailJob={{ ultimo_ciclo: null, pendientes: 0, fallidos: 0 }}
+        onJobUpdated={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('gmail-inbox-input')).toHaveValue('monitoreo@ucaldas.edu.co');
+    fireEvent.click(screen.getByTestId('copy-gmail-inbox-btn'));
+
+    await waitFor(() => {
+      expect(execMock).toHaveBeenCalledWith('copy');
+      expect(screen.getByTestId('copy-gmail-inbox-btn')).toHaveTextContent('¡Copiado!');
+    });
   });
 });

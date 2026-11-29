@@ -2,7 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/lib/api';
+import { setMockApiOverride } from '@/lib/config';
 import * as emailOcr from '@/lib/emailOcr';
+import { ApiError } from '@/lib/errors';
 import { routerFuture } from '@/lib/router';
 import { AnalyzePage } from './AnalyzePage';
 
@@ -19,6 +21,7 @@ function renderAnalyzePage(initialEntries = ['/analizar']) {
 
 describe('P03 · Analizar correo (§4.2 + modo .eml y muestras dinámicas)', () => {
   afterEach(() => {
+    setMockApiOverride(null);
     vi.restoreAllMocks();
   });
 
@@ -246,5 +249,78 @@ describe('P03 · Analizar correo (§4.2 + modo .eml y muestras dinámicas)', () 
     expect(screen.getByLabelText(/Remitente/)).toHaveValue('alerta@banco.com');
     expect(screen.getByLabelText(/Asunto/)).toHaveValue('Urgente: verificar clave');
     expect(screen.getByLabelText(/Cuerpo/)).toHaveValue('Texto del correo para cancelar');
+  });
+
+  it('en producción extrae la captura usando Visión IA del backend sin llamar OCR local', async () => {
+    setMockApiOverride(false);
+    vi.spyOn(api, 'getSamples').mockResolvedValueOnce([]);
+    const visionSpy = vi.spyOn(api, 'extractEmailFromImageApi').mockResolvedValueOnce({
+      remitente: 'direccion.ingesistemas@ucaldas.edu.co',
+      destinatario: 'gestudiantes.ingenieriasistemas.d@ucaldas.edu.co',
+      asunto: 'Cupo en la opcional',
+      cuerpo: 'PARA: TODOS LOS ESTUDIANTES SEMESTRE 2027-1',
+      urls_detectadas: [],
+      advertencias: [],
+      confianza: 97,
+      proveedor: 'gemini',
+      modelo: 'gemini-2.5-flash-lite',
+    });
+    const ocrSpy = vi.spyOn(emailOcr, 'extractOcrFromImage');
+
+    renderAnalyzePage();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Imagen / Captura' }));
+
+    const imageInput = screen.getByTestId('image-file-input');
+    const imgFile = new File(['fake-jpg'], 'captura.jpg', { type: 'image/jpeg' });
+    fireEvent.change(imageInput, { target: { files: [imgFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-synthesized-form')).toBeInTheDocument();
+    });
+
+    expect(visionSpy).toHaveBeenCalledTimes(1);
+    expect(ocrSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId('extraction-source-pill')).toHaveTextContent(
+      'Extraído con IA · Gemini',
+    );
+    expect(screen.getByTestId('ocr-confidence-pill')).toHaveTextContent('Confianza IA: 97 %');
+    expect(screen.getByLabelText(/Remitente detectado/)).toHaveValue(
+      'direccion.ingesistemas@ucaldas.edu.co',
+    );
+    expect(screen.getByLabelText(/Destinatario \(opcional\)/)).toHaveValue(
+      'gestudiantes.ingenieriasistemas.d@ucaldas.edu.co',
+    );
+  });
+
+  it('en producción hace respaldo automático a OCR local si Visión IA responde 404 o 503', async () => {
+    setMockApiOverride(false);
+    vi.spyOn(api, 'getSamples').mockResolvedValueOnce([]);
+    vi.spyOn(api, 'extractEmailFromImageApi').mockRejectedValueOnce(
+      new ApiError(503, 'SERVICIO_NO_DISPONIBLE', 'vision_ia no disponible.'),
+    );
+    const ocrSpy = vi.spyOn(emailOcr, 'extractOcrFromImage').mockResolvedValueOnce({
+      confidence: 88,
+      text: 'De: respaldo@ejemplo.com\nAsunto: Respaldo OK\nCuerpo de respaldo completo.',
+      lines: [
+        { text: 'De: respaldo@ejemplo.com', confidence: 90 },
+        { text: 'Asunto: Respaldo OK', confidence: 90 },
+        { text: 'Cuerpo de respaldo completo.', confidence: 88 },
+      ],
+    });
+
+    renderAnalyzePage();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Imagen / Captura' }));
+
+    const imageInput = screen.getByTestId('image-file-input');
+    const imgFile = new File(['fake-png'], 'respaldo.png', { type: 'image/png' });
+    fireEvent.change(imageInput, { target: { files: [imgFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-synthesized-form')).toBeInTheDocument();
+    });
+
+    expect(ocrSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('extraction-source-pill')).toHaveTextContent('OCR local (respaldo)');
+    expect(screen.getByLabelText(/Remitente detectado/)).toHaveValue('respaldo@ejemplo.com');
   });
 });

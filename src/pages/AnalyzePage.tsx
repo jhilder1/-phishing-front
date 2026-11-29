@@ -18,9 +18,10 @@ import {
   WarningIcon,
 } from '@/components/Icons';
 import { TabPanel, Tabs } from '@/components/Tabs';
-import { createAnalysis, getSamples } from '@/lib/api';
+import { createAnalysis, extractEmailFromImageApi, getSamples } from '@/lib/api';
+import { config } from '@/lib/config';
 import { extractOcrFromImage, parseOcrEmailResult, type OcrProgress } from '@/lib/emailOcr';
-import { getAnalizarErrorMessage } from '@/lib/errors';
+import { ApiError, getAnalizarErrorMessage } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
 import { routes } from '@/lib/routes';
 import type { MuestraCaso } from '@/lib/types';
@@ -80,6 +81,10 @@ export function AnalyzePage() {
   const [ocrConfidence, setOcrConfidence] = useState<number | null>(null);
   const [ocrRawText, setOcrRawText] = useState<string>('');
   const [ocrCompleted, setOcrCompleted] = useState(false);
+  const [extractionSource, setExtractionSource] = useState<'ia' | 'ocr' | 'ocr-fallback' | null>(
+    null,
+  );
+  const [extractionProvider, setExtractionProvider] = useState<string>('');
   const [imgRemitente, setImgRemitente] = useState('');
   const [imgDestinatario, setImgDestinatario] = useState('');
   const [imgAsunto, setImgAsunto] = useState('');
@@ -235,6 +240,8 @@ export function AnalyzePage() {
     setOcrConfidence(null);
     setOcrRawText('');
     setOcrCompleted(false);
+    setExtractionSource(null);
+    setExtractionProvider('');
     setImgRemitente('');
     setImgDestinatario('');
     setImgAsunto('');
@@ -257,7 +264,72 @@ export function AnalyzePage() {
     setOcrConfidence(null);
     setOcrRawText('');
     setOcrCompleted(false);
-    setOcrProgress({ status: 'Iniciando lectura OCR…', progress: 5 });
+    setExtractionSource(null);
+    setExtractionProvider('');
+    setOcrProgress({
+      status: config.useMockApi ? 'Iniciando lectura OCR…' : 'Extrayendo correo con IA (Visión)…',
+      progress: config.useMockApi ? 5 : 35,
+    });
+
+    let nextSource: 'ocr' | 'ocr-fallback' = 'ocr';
+
+    if (!config.useMockApi) {
+      try {
+        const visionRes = await extractEmailFromImageApi(file, controller.signal);
+        if (controller.signal.aborted) return;
+
+        const providerLabel =
+          visionRes.proveedor?.toLowerCase() === 'groq'
+            ? 'Groq'
+            : visionRes.proveedor?.toLowerCase() === 'gemini'
+              ? 'Gemini'
+              : visionRes.proveedor || 'IA';
+
+        setImgRemitente(visionRes.remitente);
+        setImgDestinatario(visionRes.destinatario);
+        setImgAsunto(visionRes.asunto);
+        setImgCuerpo(visionRes.cuerpo);
+        setOcrWarnings(visionRes.advertencias ?? []);
+        setOcrConfidence(visionRes.confianza > 0 ? visionRes.confianza : null);
+        setOcrRawText(
+          visionRes.urls_detectadas?.length
+            ? `URLs detectadas por Visión IA:\n${visionRes.urls_detectadas.join('\n')}`
+            : '',
+        );
+        setExtractionSource('ia');
+        setExtractionProvider(providerLabel);
+        setOcrCompleted(true);
+        setImgTouched(false);
+        setImgFieldErrors({});
+        if (ocrAbortRef.current === controller) {
+          ocrAbortRef.current = null;
+        }
+        setIsRunningOcr(false);
+        return;
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          if (ocrAbortRef.current === controller) {
+            ocrAbortRef.current = null;
+          }
+          setIsRunningOcr(false);
+          return;
+        }
+        if (err instanceof ApiError && (err.status === 413 || err.status === 422)) {
+          setImageError(err.message);
+          setOcrCompleted(false);
+          if (ocrAbortRef.current === controller) {
+            ocrAbortRef.current = null;
+          }
+          setIsRunningOcr(false);
+          return;
+        }
+        nextSource = 'ocr-fallback';
+        setOcrProgress({
+          status: 'Visión IA no disponible; ejecutando OCR local de respaldo…',
+          progress: 15,
+        });
+      }
+    }
 
     try {
       const extraction = await extractOcrFromImage(file, setOcrProgress, controller.signal);
@@ -271,6 +343,8 @@ export function AnalyzePage() {
       setOcrWarnings(parsed.advertencias);
       setOcrConfidence(parsed.confianza ?? null);
       setOcrRawText(parsed.textoCrudo);
+      setExtractionSource(nextSource);
+      setExtractionProvider('');
       setOcrCompleted(true);
       setImgTouched(false);
       setImgFieldErrors({});
@@ -761,8 +835,9 @@ export function AnalyzePage() {
               Arrastre una captura del correo, selecciónela o péguela con <code>Ctrl+V</code>
             </p>
             <p className="eml-dropzone__hint">
-              OCR local en su navegador (la imagen no sale de su equipo) · PNG, JPG o WEBP (máx. 10
-              MB)
+              {config.useMockApi
+                ? 'OCR local en su navegador (Modo Demo) · PNG, JPG o WEBP (máx. 10 MB)'
+                : 'Extracción inteligente con IA (Visión) + respaldo OCR local · PNG, JPG o WEBP (máx. 10 MB)'}
             </p>
             <label htmlFor="image-file-input" className="btn btn--secondary btn--sm">
               Seleccionar imagen
@@ -808,7 +883,7 @@ export function AnalyzePage() {
                   onClick={() => void runOcrOnFile(imageFile)}
                 >
                   <RefreshIcon size={14} />
-                  <span>Reprocesar OCR</span>
+                  <span>Reprocesar imagen</span>
                 </button>
                 <button
                   type="button"
@@ -844,9 +919,26 @@ export function AnalyzePage() {
                 <div>
                   <div className="ocr-synthesized-title-row">
                     <h3>Texto sintetizado desde la captura</h3>
+                    {extractionSource && (
+                      <span
+                        className={`extraction-source-pill ${
+                          extractionSource === 'ia'
+                            ? 'extraction-source-pill--ia'
+                            : 'extraction-source-pill--ocr'
+                        }`}
+                        data-testid="extraction-source-pill"
+                      >
+                        {extractionSource === 'ia'
+                          ? `Extraído con IA · ${extractionProvider}`
+                          : extractionSource === 'ocr-fallback'
+                            ? 'OCR local (respaldo)'
+                            : 'OCR local'}
+                      </span>
+                    )}
                     {ocrConfidence !== null && ocrConfidence > 0 && (
                       <span className="ocr-confidence-pill" data-testid="ocr-confidence-pill">
-                        Confianza OCR: {ocrConfidence} %
+                        {extractionSource === 'ia' ? 'Confianza IA' : 'Confianza OCR'}:{' '}
+                        {ocrConfidence} %
                       </span>
                     )}
                   </div>
